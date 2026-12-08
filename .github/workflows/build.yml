@@ -1,0 +1,46 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the compilers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build clang lld \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-mingw-w64-x86-64 libvulkan-dev
+      - name: aarch64 layer and bridge DLLs
+        run: |
+          mkdir -p /tmp/vkinc
+          ln -s /usr/include/vulkan /tmp/vkinc/vulkan
+          ln -s /usr/include/vk_video /tmp/vkinc/vk_video
+          cmake -S . -B build-aarch64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+            -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc -DCMAKE_C_FLAGS="-isystem /tmp/vkinc" \
+            -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib -DNEURALSCALE_BRIDGES=ON
+          cmake --build build-aarch64
+          DESTDIR="$PWD/root-aarch64" cmake --install build-aarch64
+      - name: x86_64 layer (clang and lld, as the Steamling package builds it)
+        run: |
+          cmake -S . -B build-x86_64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld \
+            -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+            -DNEURALSCALE_LIBNAME=VkLayer_steamling_neuralscale_x86_64
+          cmake --build build-x86_64
+          DESTDIR="$PWD/root-x86_64" cmake --install build-x86_64
+      - name: Check what was built
+        run: |
+          file root-aarch64/usr/lib/*.so root-x86_64/usr/lib/*.so root-aarch64/usr/share/neuralscale/dll/*.dll
+          # The loader finds the layer by these exports.
+          for so in root-aarch64/usr/lib/*.so root-x86_64/usr/lib/*.so; do
+            for sym in vkGetInstanceProcAddr vkGetDeviceProcAddr vkNegotiateLoaderLayerInterfaceVersion; do
+              nm -D --defined-only "$so" | grep -qw "$sym" || { echo "$so lacks $sym"; exit 1; }
+            done
+          done
+          python3 -c 'import json,sys; [json.load(open(f)) for f in sys.argv[1:]]' root-*/usr/share/vulkan/explicit_layer.d/*.json
+          test "$(ls root-aarch64/usr/share/neuralscale/dll | wc -l)" -eq 12
