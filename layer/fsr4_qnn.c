@@ -158,7 +158,13 @@ static void ensure_adsp_path(const char *fsr4_dir) {
     if (cur && strstr(cur, adsp)) return;
     char next[1536];
     if (cur && *cur) snprintf(next, sizeof next, "%s;%s", adsp, cur);
+#ifdef __ANDROID__
     else snprintf(next, sizeof next, "%s;/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp", adsp);
+#else
+    // On Linux the device's own DSP library folder comes from fastrpc's conf.d, which only
+    // applies while ADSP_LIBRARY_PATH is unset. The launcher passes that folder in here too.
+    else snprintf(next, sizeof next, "%s", adsp);
+#endif
     setenv("ADSP_LIBRARY_PATH", next, 1);
 }
 
@@ -241,12 +247,62 @@ static void *dlopen_qnn_lib(const char *fsr4_dir, const char *soname) {
     return dlopen_qnn_lib_flags(fsr4_dir, soname, RTLD_NOW | RTLD_LOCAL);
 }
 
+#ifndef __ANDROID__
+#include <dirent.h>
+
+// Games run inside Steam's container runtime, which has neither the host's libcdsprpc nor the
+// libraries it links. The launcher copies them into $WINLATOR_FSR4_NATIVELIB_DIR/preload, and
+// this loads them by full path, RTLD_GLOBAL, before anything asks for them by name: once a
+// library is loaded, a later request for its soname is met by that copy. The order inside the
+// folder doesn't matter: each pass loads what it can until a pass loads nothing new.
+static void preload_native_libs(void) {
+    static int done = 0;
+    if (done) return;
+    done = 1;
+    const char *nld = getenv("WINLATOR_FSR4_NATIVELIB_DIR");
+    if (!nld || !*nld) return;
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s/preload", nld);
+    enum { MAX_LIBS = 32 };
+    char names[MAX_LIBS][256];
+    int loaded[MAX_LIBS] = {0};
+    int n = 0;
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) && n < MAX_LIBS) {
+        if (e->d_name[0] == '.' || !strstr(e->d_name, ".so")) continue;
+        snprintf(names[n++], sizeof names[0], "%s", e->d_name);
+    }
+    closedir(d);
+    for (int progress = 1; progress;) {
+        progress = 0;
+        for (int i = 0; i < n; i++) {
+            if (loaded[i]) continue;
+            char full[800];
+            snprintf(full, sizeof full, "%s/%s", dir, names[i]);
+            if (dlopen(full, RTLD_NOW | RTLD_GLOBAL)) {
+                loaded[i] = 1;
+                progress = 1;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        if (!loaded[i]) F4_LOGW("could not preload %s/%s: %s", dir, names[i], dlerror());
+    }
+}
+#endif
+
 static void *dlopen_cdsprpc(void) {
+#ifndef __ANDROID__
+    preload_native_libs();
+#endif
     void *h = dlopen_in_sphal("libcdsprpc.so", RTLD_NOW | RTLD_GLOBAL);
     if (!h) h = dlopen_in_sphal("/vendor/lib64/libcdsprpc.so", RTLD_NOW | RTLD_GLOBAL);
     if (!h) h = dlopen("/vendor/lib64/libcdsprpc.so", RTLD_NOW | RTLD_GLOBAL);
     if (!h) h = dlopen("/system/vendor/lib64/libcdsprpc.so", RTLD_NOW | RTLD_GLOBAL);
     if (!h) h = dlopen("libcdsprpc.so", RTLD_NOW | RTLD_GLOBAL);
+    if (!h) h = dlopen("libcdsprpc.so.1", RTLD_NOW | RTLD_GLOBAL);
     return h;
 }
 

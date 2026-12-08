@@ -203,6 +203,11 @@ static volatile int g_rdr2_patched = 0; /* 0=not rdr2, 1=partial, 2=full */
 static volatile int g_rdr2_scan_done = 0;
 
 static int detect_supported_npu(const char *gpu_name) {
+#ifdef NEURALSCALE_NO_NPU
+    // x86 builds run under FEX, and an x86 process can't load the aarch64 FastRPC library.
+    (void)gpu_name;
+    return 0;
+#endif
     // Supported out-of-the-box Hexagon HTP NPU devices:
     //   - Snapdragon 8 Elite Gen 5 (SM8850 / canoe / Adreno 840 -> Hexagon HTP v81)
     //   - Snapdragon 8 Elite       (SM8750 / sun   / Adreno 830 -> Hexagon HTP v79)
@@ -217,6 +222,12 @@ static int detect_supported_npu(const char *gpu_name) {
                 strcasestr(prop, "canoe")  || !strcasecmp(prop, "sun")) {
                 is_elite_hw = 1;
             }
+#ifndef __ANDROID__
+            // Snapdragon 8 Gen 2 (SM8550, Hexagon v73), as in the Retroid Pocket 6. The graphs
+            // were tuned on v79 and v81, so this only counts once a V73 skel has been supplied
+            // (checked below), and it is untested.
+            if (strcasestr(prop, "sm8550")) is_elite_hw = 1;
+#endif
         }
     }
     if (!is_elite_hw && gpu_name && strcasestr(gpu_name, "adreno")) {
@@ -229,13 +240,17 @@ static int detect_supported_npu(const char *gpu_name) {
     const char *dir = getenv("WINLATOR_FSR4_DIR");
     if (!dir || !*dir) dir = getenv("DM_FSR4_DIR");
     if (!dir || !*dir) dir = WL_FSR4_DEFAULT_DIR;
-    char p_skel81[640], p_skel79[640], p_wpk_s8[640], p_wpk_i8[640], p_wpk_full_s8[640];
+    char p_skel81[640], p_skel79[640], p_skel73[640], p_wpk_s8[640], p_wpk_i8[640], p_wpk_full_s8[640];
     snprintf(p_skel81, sizeof p_skel81, "%s/adsp/libQnnHtpV81Skel.so", dir);
     snprintf(p_skel79, sizeof p_skel79, "%s/adsp/libQnnHtpV79Skel.so", dir);
+    snprintf(p_skel73, sizeof p_skel73, "%s/adsp/libQnnHtpV73Skel.so", dir);
     snprintf(p_wpk_s8, sizeof p_wpk_s8, "%s/fsr412_lite/fsr412_lite_zc_s8.wpack", dir);
     snprintf(p_wpk_i8, sizeof p_wpk_i8, "%s/fsr412_lite/fsr412_lite_zc_i8.wpack", dir);
     snprintf(p_wpk_full_s8, sizeof p_wpk_full_s8, "%s/fsr411_full/performance/fsr411_full_zc_s8.wpack", dir);
     int has_skel = (access(p_skel81, R_OK) == 0 || access(p_skel79, R_OK) == 0);
+#ifndef __ANDROID__
+    if (access(p_skel73, R_OK) == 0) has_skel = 1;
+#endif
     int has_wpk  = (access(p_wpk_s8, R_OK) == 0 || access(p_wpk_i8, R_OK) == 0 || access(p_wpk_full_s8, R_OK) == 0);
     return (has_skel && has_wpk) ? 1 : 0;
 }
