@@ -80,7 +80,7 @@ static int64_t pipe_now_ns(void) {
 static const char *resolve_fsr4_dir(void) {
     const char *dir = getenv("WINLATOR_FSR4_DIR");
     if (!dir || !*dir) dir = getenv("DM_FSR4_DIR");
-    if (!dir || !*dir) dir = "/data/user/0/com.winlator.cmod/files/fsr4";
+    if (!dir || !*dir) dir = WL_FSR4_DEFAULT_DIR;
     return dir;
 }
 

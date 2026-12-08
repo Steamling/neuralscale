@@ -228,7 +228,7 @@ static int detect_supported_npu(const char *gpu_name) {
 
     const char *dir = getenv("WINLATOR_FSR4_DIR");
     if (!dir || !*dir) dir = getenv("DM_FSR4_DIR");
-    if (!dir || !*dir) dir = "/data/user/0/com.winlator.cmod/files/fsr4";
+    if (!dir || !*dir) dir = WL_FSR4_DEFAULT_DIR;
     char p_skel81[640], p_skel79[640], p_wpk_s8[640], p_wpk_i8[640], p_wpk_full_s8[640];
     snprintf(p_skel81, sizeof p_skel81, "%s/adsp/libQnnHtpV81Skel.so", dir);
     snprintf(p_skel79, sizeof p_skel79, "%s/adsp/libQnnHtpV79Skel.so", dir);
@@ -243,7 +243,7 @@ static int detect_supported_npu(const char *gpu_name) {
 static int has_external_banana_pack(void) {
     const char *dir = getenv("WINLATOR_FSR4_DIR");
     if (!dir || !*dir) dir = getenv("DM_FSR4_DIR");
-    if (!dir || !*dir) dir = "/data/user/0/com.winlator.cmod/files/fsr4";
+    if (!dir || !*dir) dir = WL_FSR4_DEFAULT_DIR;
     char p[640];
     snprintf(p, sizeof p, "%s/1080/performance/pass-01-npu.spv", dir);
     return access(p, R_OK) == 0;

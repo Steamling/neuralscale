@@ -1,6 +1,17 @@
 // Vulkan FSR 4.1.1 INT8 + Qualcomm Hexagon HTP v81 NPU pipeline for libVkLayer_winlator_fsr4_npu.so
 #pragma once
 
+// Where the shaders and weights live when WINLATOR_FSR4_DIR is unset. On Linux the launcher
+// normally points WINLATOR_FSR4_DIR at a writable copy, since the NPU graph cache and the
+// ctrl/status files are written next to the assets.
+#ifdef __ANDROID__
+#define WL_FSR4_DEFAULT_DIR "/data/user/0/com.winlator.cmod/files/fsr4"
+#elif defined(NEURALSCALE_DATADIR)
+#define WL_FSR4_DEFAULT_DIR NEURALSCALE_DATADIR
+#else
+#define WL_FSR4_DEFAULT_DIR "/usr/share/neuralscale"
+#endif
+
 #include <vulkan/vulkan.h>
 #include <vulkan/vulkan_android.h>
 #include "fsr4_seam_proto.h"
