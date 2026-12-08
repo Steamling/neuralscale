@@ -42,6 +42,21 @@ Options:
   `x86_64-w64-mingw32-gcc`, or set `NEURALSCALE_MINGW_CC` to another MinGW compiler such as
   llvm-mingw's `x86_64-w64-mingw32-clang`.
 
+## Taking a newer upstream
+
+The `upstream` branch holds upstream's own files, untouched, and `main` is that plus our
+changes. To bring in a newer upstream:
+
+```
+git clone https://github.com/michaelisomer-cyber/Winlator-NeuralScale /tmp/ns
+scripts/import-upstream.sh /tmp/ns
+git merge upstream
+```
+
+The script commits upstream's `layer/`, `bridges/` and `assets/` on `upstream` (without the
+Qualcomm skels), so the merge only brings in what upstream changed. A conflict means upstream
+touched a line we changed too.
+
 ## Credits
 
 All of the upscaling work is michaelisomer-cyber's (omer), who allowed it to be reused with
