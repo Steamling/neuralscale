@@ -265,6 +265,7 @@ static void preload_native_libs(void) {
     snprintf(dir, sizeof dir, "%s/preload", nld);
     enum { MAX_LIBS = 32 };
     char names[MAX_LIBS][256];
+    char errs[MAX_LIBS][256];
     int loaded[MAX_LIBS] = {0};
     int n = 0;
     DIR *d = opendir(dir);
@@ -284,11 +285,15 @@ static void preload_native_libs(void) {
             if (dlopen(full, RTLD_NOW | RTLD_GLOBAL)) {
                 loaded[i] = 1;
                 progress = 1;
+            } else {
+                // dlerror() hands each message out once, so keep this library's own.
+                const char *err = dlerror();
+                snprintf(errs[i], sizeof errs[0], "%s", err ? err : "unknown error");
             }
         }
     }
     for (int i = 0; i < n; i++) {
-        if (!loaded[i]) F4_LOGW("could not preload %s/%s: %s", dir, names[i], dlerror());
+        if (!loaded[i]) F4_LOGW("could not preload %s/%s: %s", dir, names[i], errs[i]);
     }
 }
 #endif
