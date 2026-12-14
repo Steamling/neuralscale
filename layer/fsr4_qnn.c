@@ -271,11 +271,15 @@ static void preload_native_libs(void) {
     DIR *d = opendir(dir);
     if (!d) return;
     struct dirent *e;
-    while ((e = readdir(d)) && n < MAX_LIBS) {
+    int skipped = 0;
+    while ((e = readdir(d))) {
         if (e->d_name[0] == '.' || !strstr(e->d_name, ".so")) continue;
+        if (n == MAX_LIBS) { skipped++; continue; }
         snprintf(names[n++], sizeof names[0], "%s", e->d_name);
     }
     closedir(d);
+    // Past MAX_LIBS the rest go unloaded, and whatever needs them then fails by name.
+    if (skipped) F4_LOGW("%s holds more than %d libraries; %d were not preloaded", dir, MAX_LIBS, skipped);
     for (int progress = 1; progress;) {
         progress = 0;
         for (int i = 0; i < n; i++) {
