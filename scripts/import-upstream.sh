@@ -33,4 +33,5 @@ if git -C "${here}" diff --cached --quiet; then
 fi
 git -C "${here}" commit -q -m "Import upstream ${sha:0:12}" \
   -m "layer/, bridges/ and assets/ from Winlator-NeuralScale at ${sha}, unchanged except that the Hexagon skels in assets/adsp are left out."
-echo "imported ${sha}; now run: git checkout ${main} && git merge upstream"
+# The EXIT trap puts main back.
+echo "imported ${sha}; now run: git merge upstream"
