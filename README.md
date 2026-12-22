@@ -28,8 +28,8 @@ handle a game, FSR 3.1 takes over.
 
 > [!NOTE]
 > The NPU needs Qualcomm's AI runtime (QNN). Its license doesn't let us include it, so you have to
-> add it yourself. It runs in Qualcomm's simulator of the Snapdragon 8 Gen 2's NPU, but hasn't been
-> tried on the real thing yet.
+> add it yourself. On the Retroid Pocket 6, it takes about half of the work of FSR 4.1 Lite off the
+> GPU. No other handheld has been tried yet.
 
 ## What's in here
 
