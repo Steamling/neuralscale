@@ -3,15 +3,13 @@
 //! a pointer to their settings.
 
 use crate::fsr4::{Images, Network, Shot, OUT_H, OUT_W};
-use crate::gpu::{self, bind_at, binding, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Has, Layout, Pass, Sampler, Use, SAMPLED, SAMPLER, STORAGE, STORAGE_BUFFER};
+use crate::gpu::{self, bind_at, binding, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Has, Layout, Pass, Sampler, Use, SAMPLED, SAMPLER, SLOTS, STORAGE, STORAGE_BUFFER};
 use crate::inputs::Reason;
 use crate::say;
 use ash::vk;
 use std::path::Path;
 use std::sync::Arc;
 
-/// Frames that can be on their way at once, each with descriptors and settings of its own.
-const SLOTS: usize = 4;
 /// The network's working memory.
 const SCRATCH: u64 = 20_880_256;
 

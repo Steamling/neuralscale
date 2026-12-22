@@ -1,15 +1,13 @@
 //! FSR 4.1.2 Lite: AMD's 1080p network cut down to three blocks, in 8-bit integers.
 
 use crate::fsr4::{Images, Network, Shot};
-use crate::gpu::{self, bind, binding, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Has, Layout, Pass, Sampler, Use, SAMPLED, SAMPLER, STORAGE, STORAGE_BUFFER, UNIFORM};
+use crate::gpu::{self, bind, binding, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Has, Layout, Pass, Sampler, Use, SAMPLED, SAMPLER, SLOTS, STORAGE, STORAGE_BUFFER, UNIFORM};
 use crate::inputs::Reason;
 use crate::say;
 use ash::vk;
 use std::path::Path;
 use std::sync::Arc;
 
-/// Frames that can be on their way at once, each with descriptors and settings of its own.
-const SLOTS: usize = 4;
 /// The network's working memory.
 const SCRATCH: u64 = 25_030_656;
 const WEIGHTS: usize = 27_392;

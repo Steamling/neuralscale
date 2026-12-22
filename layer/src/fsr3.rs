@@ -1,7 +1,7 @@
 //! FSR 3.1's temporal upscaler, in three compute passes: prepare (dilate the motion vectors),
 //! accumulate (blend with the history at the output size) and RCAS (sharpen).
 
-use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Pass, Timer, Use, Views, STORAGE, TEXTURE};
+use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Pass, Timer, Use, Views, SLOTS, STORAGE, TEXTURE};
 use crate::inputs::{hand_over, Done, Inputs, Job, Params, Reason, Samplers, Steady};
 use crate::upscaler::Engine;
 use crate::{proto, say};
@@ -27,10 +27,8 @@ pub struct Fsr3 {
     large: Option<Large>,
     empty: Image,
     _pool: DescriptorPool,
-    // even frames use the first of each pair, odd frames the second
-    prepare_sets: [vk::DescriptorSet; 2],
-    accumulate_sets: [vk::DescriptorSet; 2],
-    rcas_sets: [vk::DescriptorSet; 2],
+    /// For each slot, those of the three passes.
+    sets: [[vk::DescriptorSet; 3]; SLOTS],
     prepare: Pass,
     accumulate: Pass,
     rcas: Pass,
@@ -49,8 +47,8 @@ impl Fsr3 {
         let accumulate = pass("fsr3_accumulate.spv", &[TEXTURE, TEXTURE, TEXTURE, TEXTURE, STORAGE, TEXTURE])?;
         let rcas = pass("fsr3_rcas.spv", &[TEXTURE, STORAGE, TEXTURE])?;
 
-        let (p, a, r) = (prepare.set(), accumulate.set(), rcas.set());
-        let (pool, sets) = descriptor_sets(gpu, 6, &[(TEXTURE, 32), (STORAGE, 12)], &[p, p, a, a, r, r])?;
+        let layouts = [[prepare.set(), accumulate.set(), rcas.set()]; SLOTS];
+        let (pool, sets) = descriptor_sets(gpu, 3 * SLOTS as u32, &[(TEXTURE, 12 * SLOTS as u32), (STORAGE, 4 * SLOTS as u32)], layouts.as_flattened())?;
         let empty = Image::new(gpu, 1, 1, vk::Format::R16G16_SFLOAT, vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST)?;
         Some(Self {
             timer: Timer::new(gpu),
@@ -58,9 +56,7 @@ impl Fsr3 {
             large: None,
             empty,
             _pool: pool,
-            prepare_sets: [sets[0], sets[1]],
-            accumulate_sets: [sets[2], sets[3]],
-            rcas_sets: [sets[4], sets[5]],
+            sets: std::array::from_fn(|slot| std::array::from_fn(|pass| sets[slot * 3 + pass])),
             prepare,
             accumulate,
             rcas,
@@ -98,8 +94,8 @@ impl Fsr3 {
 
         let (small, large) = (self.small.as_ref()?, self.large.as_ref()?);
         let exact = self.samplers.exact.raw;
-        for now in 0..2 {
-            let (prepare, accumulate, rcas) = (self.prepare_sets[now], self.accumulate_sets[now], self.rcas_sets[now]);
+        for (slot, [prepare, accumulate, rcas]) in self.sets.into_iter().enumerate() {
+            let now = slot % 2;
             bind(gpu, &[(prepare, 3, Bind::Storage(small.motion.view())), (prepare, 4, Bind::Storage(small.locks.view()))]);
             bind(gpu, &[
                 (accumulate, 1, Bind::Texture(exact, small.motion.view())),
@@ -131,13 +127,14 @@ impl Engine for Fsr3 {
         let (Some(small), Some(large)) = (&mut self.small, &mut self.large) else { return Err("fsr3_alloc_failed".into()) };
         let cmd = Commands { gpu: &self.gpu, raw };
 
-        let now = (self.frames & 1) as usize;
+        let slot = self.frames as usize % SLOTS;
+        let now = slot % 2;
         let before = now ^ 1;
         cmd.clear_if_fresh(&mut self.empty);
         let reset = std::mem::take(&mut self.reset) || !large.history[before].ready || job.flag(proto::FLAG_RESET);
         cmd.clear_if_fresh(&mut large.history[before]);
 
-        let (prepare, accumulate, rcas) = (self.prepare_sets[now], self.accumulate_sets[now], self.rcas_sets[now]);
+        let [prepare, accumulate, rcas] = self.sets[slot];
         let empty = self.empty.view();
         let game = |view| Bind::Texture(self.samplers.exact.raw, view);
         let maybe = |view: Option<_>| game(view.unwrap_or(empty));
@@ -162,7 +159,7 @@ impl Engine for Fsr3 {
         };
         let params = Params::new(&mut self.steady, job, &inputs, render, reset, sharpness);
         let push = bytes(&params);
-        let slot = self.timer.begin(&cmd);
+        let timing = self.timer.begin(&cmd);
 
         for image in [&mut small.motion, &mut small.locks] {
             cmd.write_next(image, Use::READ);
@@ -183,7 +180,7 @@ impl Engine for Fsr3 {
 
         hand_over(&cmd, &large.out, job);
         inputs.give_back(&cmd);
-        self.timer.end(&cmd, slot);
+        self.timer.end(&cmd, timing);
         self.frames += 1;
         Ok(Done { gpu_us: self.timer.last_us, frames: self.frames, how: "ok_fsr3_gpu" })
     }

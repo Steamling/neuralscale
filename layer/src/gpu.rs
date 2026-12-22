@@ -77,6 +77,11 @@ owned! {
     QueryPool(vk::QueryPool) destroy_query_pool;
 }
 
+/// Frames that can be on their way at once, each with descriptors and settings of its own: the GPU
+/// may still be reading the last ones. Games have three at most. It has to be even, since every
+/// second frame uses the other one of two images.
+pub const SLOTS: usize = 4;
+
 const COLOR: vk::ImageSubresourceRange = range(vk::ImageAspectFlags::COLOR);
 
 const fn range(aspect_mask: vk::ImageAspectFlags) -> vk::ImageSubresourceRange {
@@ -520,25 +525,24 @@ pub fn bytes<T: Copy>(value: &T) -> &[u8] {
 /// read when its slot comes round again.
 pub struct Timer {
     pool: Option<QueryPool>,
-    pending: [bool; Self::SLOTS],
+    pending: [bool; SLOTS],
     next: usize,
     pub last_us: u32,
 }
 
 impl Timer {
-    const SLOTS: usize = 4;
     const PER_SLOT: u32 = 4;
 
     pub fn new(gpu: &Arc<Gpu>) -> Self {
-        let info = vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(Self::SLOTS as u32 * Self::PER_SLOT);
+        let info = vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(SLOTS as u32 * Self::PER_SLOT);
         let pool = gpu.tick_ns.and_then(|_| unsafe { gpu.dev.create_query_pool(&info, None) }.ok());
-        Self { pool: pool.map(|raw| QueryPool { raw, gpu: gpu.clone() }), pending: [false; Self::SLOTS], next: 0, last_us: 0 }
+        Self { pool: pool.map(|raw| QueryPool { raw, gpu: gpu.clone() }), pending: [false; SLOTS], next: 0, last_us: 0 }
     }
 
     pub fn begin(&mut self, cmd: &Commands) -> usize {
         let slot = self.next;
         let (Some(pool), Some(tick)) = (&self.pool, cmd.gpu.tick_ns) else { return slot };
-        self.next = (slot + 1) % Self::SLOTS;
+        self.next = (slot + 1) % SLOTS;
         let first = slot as u32 * Self::PER_SLOT;
         if std::mem::take(&mut self.pending[slot]) {
             let mut at = [0u64; 2];
