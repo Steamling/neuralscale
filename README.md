@@ -24,7 +24,7 @@ place of that library:
 | FSR 3.1 | Follows AMD's FSR 3.1, without machine learning. Fast, and works everywhere | `fsr3` |
 | SGSR 2 | Qualcomm's own, made for Snapdragon | `sgsr2` |
 | FSR 4.1 Lite | AMD's machine-learning upscaler with a smaller network. Looks better, costs more | `fsr4_1_lite_gpu` |
-| FSR 4.1 Full | The same with the full network. Looks best, costs most | `fsr4_1_full_gpu` |
+| FSR 4.1 Full | The same with the full network. Looks best, but at 41 ms a frame on the Retroid Pocket 6 it's too slow to play with | `fsr4_1_full_gpu` |
 | FSR 4.1 Lite, NPU | FSR 4.1 Lite with its network on the NPU, so the GPU has more time for the game | `fsr4_1_lite_npu` |
 
 Both FSR 4.1 networks make a 1080p picture, which is then scaled to the screen. If one of them can't
