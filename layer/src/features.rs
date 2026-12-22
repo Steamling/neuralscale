@@ -13,12 +13,9 @@ type Next = *mut vk::BaseOutStructure<'static>;
 #[repr(C)]
 #[derive(Default)]
 struct Own {
-    address: vk::PhysicalDeviceBufferDeviceAddressFeatures<'static>,
     small: vk::PhysicalDeviceShaderFloat16Int8Features<'static>,
-    arrays: vk::PhysicalDeviceDescriptorIndexingFeatures<'static>,
     dot: vk::PhysicalDeviceShaderIntegerDotProductFeatures<'static>,
     quads: vk::PhysicalDeviceComputeShaderDerivativesFeaturesNV<'static>,
-    mutable: vk::PhysicalDeviceMutableDescriptorTypeFeaturesEXT<'static>,
 }
 
 /// One feature: where it is in a Vulkan version's struct, and where in its extension's.
@@ -37,30 +34,22 @@ macro_rules! feature {
 }
 
 const F16: Feature = feature!(PhysicalDeviceVulkan12Features::shader_float16, PhysicalDeviceShaderFloat16Int8Features::shader_float16);
-const I8: Feature = feature!(PhysicalDeviceVulkan12Features::shader_int8, PhysicalDeviceShaderFloat16Int8Features::shader_int8);
-const ADDRESS: Feature = feature!(PhysicalDeviceVulkan12Features::buffer_device_address, PhysicalDeviceBufferDeviceAddressFeatures::buffer_device_address);
-const ARRAYS: Feature = feature!(PhysicalDeviceVulkan12Features::runtime_descriptor_array, PhysicalDeviceDescriptorIndexingFeatures::runtime_descriptor_array);
-const PARTLY: Feature = feature!(PhysicalDeviceVulkan12Features::descriptor_binding_partially_bound, PhysicalDeviceDescriptorIndexingFeatures::descriptor_binding_partially_bound);
 const DOT: Feature = feature!(PhysicalDeviceVulkan13Features::shader_integer_dot_product, PhysicalDeviceShaderIntegerDotProductFeatures::shader_integer_dot_product);
 const QUADS: Feature = feature!(PhysicalDeviceComputeShaderDerivativesFeaturesNV::compute_derivative_group_linear);
-const MUTABLE: Feature = feature!(PhysicalDeviceMutableDescriptorTypeFeaturesEXT::mutable_descriptor_type);
 
-/// Features from Vulkan 1.0, which all shaders here want.
-const FIRST: [usize; 5] = [
+/// Features from Vulkan 1.0 that one shader or another here wants.
+const FIRST: [usize; 3] = [
     offset_of!(vk::PhysicalDeviceFeatures, shader_image_gather_extended),
     offset_of!(vk::PhysicalDeviceFeatures, shader_storage_image_extended_formats),
-    offset_of!(vk::PhysicalDeviceFeatures, shader_storage_image_read_without_format),
     offset_of!(vk::PhysicalDeviceFeatures, shader_storage_image_write_without_format),
-    offset_of!(vk::PhysicalDeviceFeatures, shader_int16),
 ];
 
 const QUADS_KHR: &CStr = c"VK_KHR_compute_shader_derivatives";
 const QUADS_NV: &CStr = c"VK_NV_compute_shader_derivatives";
-const MUTABLE_EXT: &CStr = c"VK_EXT_mutable_descriptor_type";
 /// For memory shared with the NPU, which only one of the upscalers wants.
 const DMA_BUF: [&CStr; 2] = [c"VK_KHR_external_memory_fd", c"VK_EXT_external_memory_dma_buf"];
 /// Part of Vulkan by now, but a game that asks for an older version still has to name them.
-const OLDER: [&CStr; 4] = [c"VK_KHR_shader_float16_int8", c"VK_KHR_buffer_device_address", c"VK_KHR_shader_integer_dot_product", c"VK_EXT_descriptor_indexing"];
+const OLDER: [&CStr; 2] = [c"VK_KHR_shader_float16_int8", c"VK_KHR_shader_integer_dot_product"];
 
 unsafe fn find(mut chain: Next, kind: S) -> Option<*mut u8> {
     while let Some(s) = chain.as_ref() {
@@ -86,31 +75,22 @@ impl Support {
     pub fn ask(instance: &ash::Instance, physical: vk::PhysicalDevice, extensions: &[vk::ExtensionProperties]) -> Self {
         let offered = |name: &CStr| extensions.iter().any(|e| e.extension_name_as_c_str() == Ok(name));
         let quads_name = if offered(QUADS_KHR) { QUADS_KHR } else { QUADS_NV };
-        let (can_quads, can_mutable) = (offered(quads_name), offered(MUTABLE_EXT));
         let mut own = Own::default();
-        let mut query = vk::PhysicalDeviceFeatures2::default().push_next(&mut own.address).push_next(&mut own.small).push_next(&mut own.arrays).push_next(&mut own.dot);
-        if can_quads {
+        let mut query = vk::PhysicalDeviceFeatures2::default().push_next(&mut own.small).push_next(&mut own.dot);
+        if offered(quads_name) {
             query = query.push_next(&mut own.quads);
-        }
-        if can_mutable {
-            query = query.push_next(&mut own.mutable);
         }
         unsafe { instance.get_physical_device_features2(physical, &mut query) }
         let first = query.features;
         let yes = |b: vk::Bool32| b != 0;
-        let arrays = yes(own.arrays.runtime_descriptor_array) && yes(own.arrays.descriptor_binding_partially_bound);
         let has = Has {
             f16: yes(own.small.shader_float16),
             dot: yes(own.dot.shader_integer_dot_product),
             quads: yes(own.quads.compute_derivative_group_linear),
-            i8: yes(own.small.shader_int8),
-            mutable: yes(own.mutable.mutable_descriptor_type) && arrays,
-            address: yes(own.address.buffer_device_address),
             dma_buf: DMA_BUF.into_iter().all(offered),
         };
         let mut names: Vec<_> = OLDER.into_iter().filter(|n| offered(n)).collect();
         names.extend(has.quads.then_some(quads_name));
-        names.extend(has.mutable.then_some(MUTABLE_EXT));
         names.extend(DMA_BUF.into_iter().filter(|_| has.dma_buf));
         Self { first, has, names }
     }
@@ -124,13 +104,8 @@ impl Support {
         let mut names = names.to_vec();
         let mut need = |yes: bool, feature: &'static Feature| if yes { wanted.push(feature) };
         need(has.f16, &F16);
-        need(has.i8, &I8);
-        need(has.address, &ADDRESS);
         need(has.dot, &DOT);
         need(has.quads, &QUADS);
-        need(has.mutable, &MUTABLE);
-        need(has.mutable, &ARRAYS);
-        need(has.mutable, &PARTLY);
         for name in &self.names {
             if !names.iter().any(|n| CStr::from_ptr(*n) == *name) {
                 names.push(name.as_ptr());
@@ -140,13 +115,10 @@ impl Support {
         // Structs of our own go in front, for what the game has no struct for yet.
         let mut chain = info.p_next as Next;
         let mut undo: Vec<(*mut vk::Bool32, vk::Bool32)> = Vec::new();
-        let mine: [Next; 6] = [
-            std::ptr::from_mut(&mut own.address).cast(),
+        let mine: [Next; 3] = [
             std::ptr::from_mut(&mut own.small).cast(),
-            std::ptr::from_mut(&mut own.arrays).cast(),
             std::ptr::from_mut(&mut own.dot).cast(),
             std::ptr::from_mut(&mut own.quads).cast(),
-            std::ptr::from_mut(&mut own.mutable).cast(),
         ];
         let place = |chain: Next, f: &Feature| f.whole.and_then(|(kind, at)| Some((find(chain, kind)?, at))).or_else(|| Some((find(chain, f.own.0)?, f.own.1)));
         for f in &wanted {

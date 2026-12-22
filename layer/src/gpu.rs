@@ -14,11 +14,6 @@ pub struct Has {
     pub f16: bool,
     pub dot: bool,
     pub quads: bool,
-    pub i8: bool,
-    /// Bindings that hold any kind of descriptor, and may be left empty.
-    pub mutable: bool,
-    /// Buffers shaders reach by their address.
-    pub address: bool,
     /// Memory that comes from another device as a file.
     pub dma_buf: bool,
 }
@@ -48,14 +43,8 @@ impl Gpu {
             .map(|i| i as u32)
     }
 
-    fn allocate(self: &Arc<Self>, need: vk::MemoryRequirements, wanted: vk::MemoryPropertyFlags, flags: vk::MemoryAllocateFlags) -> Option<Memory> {
-        let mut flags_info = vk::MemoryAllocateFlagsInfo::default().flags(flags);
-        let mut info = vk::MemoryAllocateInfo::default()
-            .allocation_size(need.size)
-            .memory_type_index(self.memory_type(need.memory_type_bits, wanted)?);
-        if !flags.is_empty() {
-            info = info.push_next(&mut flags_info);
-        }
+    fn allocate(self: &Arc<Self>, need: vk::MemoryRequirements, wanted: vk::MemoryPropertyFlags) -> Option<Memory> {
+        let info = vk::MemoryAllocateInfo::default().allocation_size(need.size).memory_type_index(self.memory_type(need.memory_type_bits, wanted)?);
         Some(Memory { raw: unsafe { self.dev.allocate_memory(&info, None) }.ok()?, gpu: self.clone() })
     }
 }
@@ -143,7 +132,7 @@ impl Image {
             .usage(usage);
         let image = RawImage { raw: unsafe { gpu.dev.create_image(&info, None) }.ok()?, gpu: gpu.clone() };
         let need = unsafe { gpu.dev.get_image_memory_requirements(image.raw) };
-        let memory = gpu.allocate(need, vk::MemoryPropertyFlags::DEVICE_LOCAL, Default::default())?;
+        let memory = gpu.allocate(need, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
         unsafe { gpu.dev.bind_image_memory(image.raw, memory.raw, 0) }.ok()?;
         Some(Self { view: view(gpu, image.raw, format, vk::ImageAspectFlags::COLOR)?, image, _memory: memory, w, h, ready: false })
     }
@@ -169,8 +158,7 @@ impl Buffer {
         let info = vk::BufferCreateInfo::default().size(size).usage(usage);
         let buffer = RawBuffer { raw: unsafe { gpu.dev.create_buffer(&info, None) }.ok()?, gpu: gpu.clone() };
         let need = unsafe { gpu.dev.get_buffer_memory_requirements(buffer.raw) };
-        let by_address = usage.contains(vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS);
-        let memory = gpu.allocate(need, wanted, if by_address { vk::MemoryAllocateFlags::DEVICE_ADDRESS } else { Default::default() })?;
+        let memory = gpu.allocate(need, wanted)?;
         unsafe { gpu.dev.bind_buffer_memory(buffer.raw, memory.raw, 0) }.ok()?;
         Some(Self { buffer, memory, at: std::ptr::null_mut(), size })
     }
@@ -246,11 +234,6 @@ impl Buffer {
     /// A part of it, for a descriptor.
     pub fn part(&self, offset: u64, range: u64) -> vk::DescriptorBufferInfo { vk::DescriptorBufferInfo { buffer: self.raw(), offset, range } }
     pub fn whole(&self) -> vk::DescriptorBufferInfo { self.part(0, vk::WHOLE_SIZE) }
-
-    /// Its address on the GPU. It has to be made with SHADER_DEVICE_ADDRESS.
-    pub fn address(&self) -> u64 {
-        unsafe { self.buffer.gpu.dev.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(self.raw())) }
-    }
 }
 
 impl Drop for Buffer {
@@ -286,22 +269,22 @@ pub fn binding(number: u32, kind: vk::DescriptorType) -> vk::DescriptorSetLayout
     vk::DescriptorSetLayoutBinding::default().binding(number).descriptor_type(kind).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE)
 }
 
-/// The descriptor sets and push constants one or more shaders take.
+/// The descriptor set and push constants one or more shaders take.
 pub struct Layout {
     raw: PipelineLayout,
-    pub sets: Vec<SetLayout>,
+    pub set: SetLayout,
 }
 
 impl Layout {
     /// `push` is the size of the push constants, or 0.
-    pub fn new(gpu: &Arc<Gpu>, sets: &[vk::DescriptorSetLayoutCreateInfo], push: usize) -> Option<Arc<Self>> {
-        let set = |info: &vk::DescriptorSetLayoutCreateInfo| Some(SetLayout { raw: unsafe { gpu.dev.create_descriptor_set_layout(info, None) }.ok()?, gpu: gpu.clone() });
-        let sets = sets.iter().map(set).collect::<Option<Vec<_>>>()?;
-        let raw: Vec<_> = sets.iter().map(|s| s.raw).collect();
+    pub fn new(gpu: &Arc<Gpu>, bindings: &[vk::DescriptorSetLayoutBinding], push: usize) -> Option<Arc<Self>> {
+        let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(bindings);
+        let set = SetLayout { raw: unsafe { gpu.dev.create_descriptor_set_layout(&info, None) }.ok()?, gpu: gpu.clone() };
+        let raw = [set.raw];
         let ranges = [vk::PushConstantRange { stage_flags: vk::ShaderStageFlags::COMPUTE, offset: 0, size: push as u32 }];
         let info = vk::PipelineLayoutCreateInfo::default().set_layouts(&raw).push_constant_ranges(&ranges[..usize::from(push > 0)]);
         let raw = PipelineLayout { raw: unsafe { gpu.dev.create_pipeline_layout(&info, None) }.ok()?, gpu: gpu.clone() };
-        Some(Arc::new(Self { raw, sets }))
+        Some(Arc::new(Self { raw, set }))
     }
 }
 
@@ -340,12 +323,12 @@ impl Pass {
     /// `bindings` are the shader's bindings 0, 1, 2 and so on.
     pub fn new(gpu: &Arc<Gpu>, file: &Path, bindings: &[vk::DescriptorType], push: usize) -> Option<Self> {
         let bindings: Vec<_> = (0..).zip(bindings).map(|(i, kind)| binding(i, *kind)).collect();
-        let layout = Layout::new(gpu, &[vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings)], push)?;
+        let layout = Layout::new(gpu, &bindings, push)?;
         Self::with(gpu, file, &layout)
     }
 
-    /// The layout of its only descriptor set.
-    pub fn set(&self) -> vk::DescriptorSetLayout { self.layout.sets[0].raw }
+    /// The layout of its descriptor set.
+    pub fn set(&self) -> vk::DescriptorSetLayout { self.layout.set.raw }
 }
 
 /// Descriptor sets, `layouts` in order, from a pool that holds exactly `sizes`.
@@ -371,8 +354,8 @@ pub enum Bind {
     Storage(vk::ImageView),
 }
 
-/// Fills in descriptors: a set, a binding, which of the binding's descriptors, and what goes there.
-pub fn bind_at(gpu: &Gpu, writes: &[(vk::DescriptorSet, u32, u32, Bind)]) {
+/// Fills in descriptors: a set, a binding, and what goes there.
+pub fn bind(gpu: &Gpu, writes: &[(vk::DescriptorSet, u32, Bind)]) {
     let (readable, general) = (vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::ImageLayout::GENERAL);
     let image = |sampler, image_view, image_layout| vk::DescriptorImageInfo { sampler, image_view, image_layout };
     let none = vk::Sampler::null();
@@ -390,17 +373,12 @@ pub fn bind_at(gpu: &Gpu, writes: &[(vk::DescriptorSet, u32, u32, Bind)]) {
     let writes: Vec<_> = writes
         .iter()
         .zip(&what)
-        .map(|((set, binding, element, _), (kind, buffer, image))| {
-            let w = vk::WriteDescriptorSet::default().dst_set(*set).dst_binding(*binding).dst_array_element(*element).descriptor_type(*kind);
+        .map(|((set, binding, _), (kind, buffer, image))| {
+            let w = vk::WriteDescriptorSet::default().dst_set(*set).dst_binding(*binding).descriptor_type(*kind);
             if matches!(*kind, UNIFORM | STORAGE_BUFFER) { w.buffer_info(buffer) } else { w.image_info(image) }
         })
         .collect();
     unsafe { gpu.dev.update_descriptor_sets(&writes, &[]) }
-}
-
-pub fn bind(gpu: &Gpu, writes: &[(vk::DescriptorSet, u32, Bind)]) {
-    let writes: Vec<_> = writes.iter().map(|(set, binding, what)| (*set, *binding, 0, *what)).collect();
-    bind_at(gpu, &writes);
 }
 
 /// Views of the game's images, made once and kept.
@@ -551,14 +529,12 @@ impl Commands<'_> {
         unsafe { self.gpu.dev.cmd_copy_buffer(self.raw, from.raw(), to.raw(), &[all]) }
     }
 
-    /// Runs `x` x `y` groups of a pass. With no `sets`, the ones bound before stay.
-    pub fn dispatch(&self, pass: &Pass, sets: &[vk::DescriptorSet], push: &[u8], x: u32, y: u32) {
+    /// Runs `x` x `y` groups of a pass.
+    pub fn dispatch(&self, pass: &Pass, set: vk::DescriptorSet, push: &[u8], x: u32, y: u32) {
         let (dev, compute, layout) = (&self.gpu.dev, vk::PipelineBindPoint::COMPUTE, pass.layout.raw.raw);
         unsafe {
             dev.cmd_bind_pipeline(self.raw, compute, pass.pipeline.raw);
-            if !sets.is_empty() {
-                dev.cmd_bind_descriptor_sets(self.raw, compute, layout, 0, sets, &[]);
-            }
+            dev.cmd_bind_descriptor_sets(self.raw, compute, layout, 0, &[set], &[]);
             if !push.is_empty() {
                 dev.cmd_push_constants(self.raw, layout, vk::ShaderStageFlags::COMPUTE, 0, push);
             }
@@ -568,7 +544,7 @@ impl Commands<'_> {
 
     /// Runs a pass over `w` x `h` pixels, in groups of 8 x 8.
     pub fn run(&self, pass: &Pass, set: vk::DescriptorSet, push: &[u8], w: u32, h: u32) {
-        self.dispatch(pass, &[set], push, w.div_ceil(8), h.div_ceil(8));
+        self.dispatch(pass, set, push, w.div_ceil(8), h.div_ceil(8));
     }
 
     /// Copies one rectangle over another, converting between formats and scaling if their sizes

@@ -138,7 +138,7 @@ impl Network for Lite {
                 .iter()
                 .map(|(number, what)| if *what == Sampler { binding(*number, SAMPLER).immutable_samplers(&samplers) } else { binding(*number, kind(*what)) })
                 .collect();
-            let layout = Layout::new(gpu, &[vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings)], 0);
+            let layout = Layout::new(gpu, &bindings, 0);
             let pass = layout.and_then(|l| Pass::with(gpu, &assets.join(step.file), &l));
             passes.push(pass.ok_or_else(|| format!("lite_pipe_{i}"))?);
         }
@@ -158,7 +158,7 @@ impl Network for Lite {
         for (step, pass) in self.passes.iter().enumerate().take(POSTPASS).skip(PREPASS + 1) {
             cmd.wait(Use::WRITE, Use::SHADER);
             let (x, y) = STEPS[step].groups;
-            cmd.dispatch(pass, &[self.set(slot, step)], &[], x, y);
+            cmd.dispatch(pass, self.set(slot, step), &[], x, y);
         }
         cmd.wait(Use::WRITE, Use::SHADER);
         self.finish_in(cmd, slot, images, shot, scratch);
@@ -176,11 +176,11 @@ impl Lite {
         let first = if shot.measure { METER } else { PREPASS };
         self.fill_in(slot, first..PREPASS + 1, images, shot, scratch);
         if shot.measure {
-            cmd.dispatch(&self.passes[METER], &[self.set(slot, METER)], &[], shot.render.0.div_ceil(64), shot.render.1.div_ceil(64));
+            cmd.dispatch(&self.passes[METER], self.set(slot, METER), &[], shot.render.0.div_ceil(64), shot.render.1.div_ceil(64));
             cmd.wait(Use::WRITE, Use::SHADER);
         }
         let (x, y) = STEPS[PREPASS].groups;
-        cmd.dispatch(&self.passes[PREPASS], &[self.set(slot, PREPASS)], &[], x, y);
+        cmd.dispatch(&self.passes[PREPASS], self.set(slot, PREPASS), &[], x, y);
     }
 
     /// The last pass, once the network has run. Only for a frame before the one `start` does next,
@@ -192,9 +192,9 @@ impl Lite {
         self.fill_in(slot, POSTPASS..STEPS.len(), images, shot, scratch);
         let (x, y) = STEPS[POSTPASS].groups;
         let set = self.set(slot, POSTPASS);
-        cmd.dispatch(&self.passes[POSTPASS], &[set], &[], x, y);
+        cmd.dispatch(&self.passes[POSTPASS], set, &[], x, y);
         cmd.wait(Use::WRITE, Use::SHADER);
-        cmd.dispatch(&self.finish, &[set], &[], x, y);
+        cmd.dispatch(&self.finish, set, &[], x, y);
     }
 
     fn build(gpu: &Arc<Gpu>, weights: &[u8], sampler: Sampler, passes: Vec<Pass>, finish: Pass) -> Option<Self> {
