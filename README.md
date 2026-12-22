@@ -1,67 +1,74 @@
 # NeuralScale for Steamling
 
-This is the in-game upscaler from [Winlator-NeuralScale](https://github.com/michaelisomer-cyber/Winlator-NeuralScale),
-moved off Android so it runs on Steamling (Arch Linux ARM on Snapdragon handhelds).
+The in-game upscaler from
+[Winlator-NeuralScale](https://github.com/michaelisomer-cyber/Winlator-NeuralScale), ported from
+Android to Steamling (Arch Linux ARM on Snapdragon handhelds).
 
-When a Windows game asks for DLSS, FSR 2/3/4 or XeSS, small stand-in DLLs catch that request
-and hand the game's frame, depth and motion vectors to a Vulkan layer. The layer then runs one
-of these upscalers on the handheld's own GPU:
+On Steamling, you use it from Governor's NeuralScale tab. See the
+[Governor guide](https://github.com/Steamling/steamling/blob/main/docs/governor.md#neuralscale).
 
-- FSR 4.1.2 Lite and FSR 4.1.1 Full (AMD's INT8 machine-learning upscaler, as compute shaders)
-- FSR 3.1
-- Snapdragon Game Super Resolution 2 (SGSR 2)
+## How it works
 
-On phones with a Hexagon v79 or v81 NPU (Snapdragon 8 Elite and newer) the original can also
-run FSR 4 on the NPU. That code is kept here and builds on Linux, but it stays off unless you
-supply Qualcomm's QNN runtime yourself, and it has not been tested on any Steamling device.
+When a Windows game asks for DLSS, FSR 2/3/4 or XeSS, small stand-in DLLs catch the request and
+pass the game's frame, depth and motion vectors to a Vulkan layer. The layer runs one of these
+upscalers on the handheld's GPU:
 
-## What is in here
+| Upscaler | What it is |
+|---|---|
+| FSR 4.1.2 Lite | A lighter version of AMD's INT8 machine-learning upscaler, as compute shaders |
+| FSR 4.1.1 Full | AMD's full INT8 machine-learning upscaler, as compute shaders |
+| FSR 3.1 | AMD's FidelityFX Super Resolution 3 |
+| Snapdragon GSR 2 | Qualcomm's Snapdragon Game Super Resolution 2 |
 
-| Folder     | What it is                                                          | License |
-|------------|---------------------------------------------------------------------|---------|
-| `layer/`   | The Vulkan layer, in C                                               | GPL-3.0-or-later |
+> [!NOTE]
+> On Hexagon v79 and v81 NPUs (Snapdragon 8 Elite and newer), upstream can also run FSR 4 on the
+> NPU. That code is kept and builds on Linux, but stays off unless you supply Qualcomm's QNN runtime
+> yourself, and hasn't been tested on any Steamling device.
+
+## Contents
+
+| Folder | What it is | License |
+|---|---|---|
+| `layer/` | The Vulkan layer, in C | GPL-3.0-or-later |
 | `bridges/` | The stand-in Windows DLLs (`nvngx.dll`, `nvapi64.dll`, `amd_fidelityfx_*.dll`, `libxess.dll`, FSR 2/3) | GPL-3.0-or-later |
-| `assets/`  | SPIR-V shaders and INT8 weights for the upscalers                    | FSR material: MIT (AMD). SGSR 2: BSD-3-Clause (Qualcomm) |
+| `assets/` | SPIR-V shaders and INT8 weights | FSR: MIT (AMD). SGSR 2: BSD-3-Clause (Qualcomm) |
 
-Qualcomm's QNN runtime and the Hexagon skel libraries are not included. They are Qualcomm's
-own binaries and come under Qualcomm's own terms.
+Qualcomm's QNN runtime and Hexagon skel libraries aren't included. They're Qualcomm's binaries,
+under Qualcomm's terms.
+
+`layer/README.md` is upstream's own notes for the Android build, kept unchanged.
 
 ## Building
 
-```
+```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 cmake --install build --prefix /usr
 ```
 
-Options:
+| Option | Default | What it does |
+|---|---|---|
+| `NEURALSCALE_QNN` | On (aarch64), always off on x86-64 | Builds the NPU code. An x86 process can't talk to the DSP. |
+| `NEURALSCALE_BRIDGES` | Off | Also builds the Windows DLLs. Needs `x86_64-w64-mingw32-gcc`, or another MinGW compiler in `NEURALSCALE_MINGW_CC` (such as llvm-mingw's `x86_64-w64-mingw32-clang`). |
 
-- `NEURALSCALE_QNN` (on by default on aarch64): build the NPU code. It is always off on x86-64,
-  because an x86 process can't talk to the DSP.
-- `NEURALSCALE_BRIDGES` (off by default): also build the Windows DLLs. This needs
-  `x86_64-w64-mingw32-gcc`, or set `NEURALSCALE_MINGW_CC` to another MinGW compiler such as
-  llvm-mingw's `x86_64-w64-mingw32-clang`.
+## Updating from upstream
 
-## Taking a newer upstream
+The `upstream` branch holds upstream's files, untouched. `main` is that plus Steamling's changes.
 
-The `upstream` branch holds upstream's own files, untouched, and `main` is that plus our
-changes. To bring in a newer upstream:
-
-```
+```sh
 git clone https://github.com/michaelisomer-cyber/Winlator-NeuralScale /tmp/ns
 scripts/import-upstream.sh /tmp/ns
 git merge upstream
 ```
 
-The script commits upstream's `layer/`, `bridges/` and `assets/` on `upstream` (without the
-Qualcomm skels), so the merge only brings in what upstream changed. A conflict means upstream
-touched a line we changed too.
+The script commits upstream's `layer/`, `bridges/` and `assets/` to `upstream` (without the
+Qualcomm skels), so the merge brings in only what upstream changed. A conflict means upstream
+changed a line Steamling changed too.
 
 ## Credits
 
-All of the upscaling work is michaelisomer-cyber's (omer), who allowed it to be reused with
+All of the upscaling work is by michaelisomer-cyber (omer), who allowed it to be reused with
 credit. The FSR shaders and weights come from AMD's FidelityFX SDK, and SGSR 2 from Qualcomm's
 Snapdragon Game Studios. This fork only changes what it takes to build and run on desktop Linux.
 
-The upstream commit this fork started from is
-`fbd2a01a044bbab3d866f79d72311931bd11d2fd`.
+It started from upstream commit `fbd2a01a044bbab3d866f79d72311931bd11d2fd`.
