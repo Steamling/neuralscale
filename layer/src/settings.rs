@@ -129,8 +129,4 @@ mod tests {
         live.read("backend=something new\nnonsense");
         assert_eq!(live.backend, Auto);
     }
-
-    #[test]
-    fn mailbox_word() {
-    }
 }

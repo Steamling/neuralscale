@@ -200,6 +200,10 @@ impl<N: Network> Engine for Fsr4<N> {
         if render.0 < N::LEAST.0 || render.1 < N::LEAST.1 || render.0 > OUT_W || render.1 > OUT_H {
             return Err(format!("{}_res_unsupported", N::TAG).into());
         }
+        // these shaders always start at a corner
+        if [&job.frame.color, &job.frame.depth, &job.frame.motion].iter().any(|i| i.origin() != 0) {
+            return Err(format!("{}_offset_unsupported", N::TAG).into());
+        }
         let inputs = Inputs::new(&self.gpu, views, job, false);
         let Some((Inputs { color, depth: Some(depth), motion: Some(motion), .. }, inputs)) = inputs.as_ref().map(|i| (i, i)) else {
             return Err(format!("{}_view_fail", N::TAG).into());
