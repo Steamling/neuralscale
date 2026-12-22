@@ -64,6 +64,8 @@ struct State {
     running: Option<Instant>,
     /// How long the last one took.
     us: u32,
+    /// The game is ending, or doesn't want the NPU any more.
+    ending: bool,
 }
 
 struct Shared {
@@ -73,7 +75,7 @@ struct Shared {
 
 impl Shared {
     fn new() -> Arc<Self> {
-        let state = State { stage: Stage::Starting, finished: [0; PLACES], running: None, us: 0 };
+        let state = State { stage: Stage::Starting, finished: [0; PLACES], running: None, us: 0, ending: false };
         Arc::new(Self { state: Mutex::new(state), changed: Condvar::new() })
     }
 
@@ -151,6 +153,7 @@ impl Npu {
 impl Drop for Npu {
     fn drop(&mut self) {
         // it does what it has left, and then ends
+        self.shared.lock().ending = true;
         self.jobs = None;
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -168,7 +171,7 @@ struct Worker {
 impl Worker {
     fn run(gpu: &Gpu, assets: &Path, shared: &Shared, jobs: &Receiver<Job>) {
         let started = Instant::now();
-        let mut worker = match Self::start(assets) {
+        let mut worker = match Self::start(assets, shared) {
             Ok(worker) => worker,
             Err(why) => {
                 say!(WARN, "FSR 4.1 Lite stays on the GPU: {why}");
@@ -205,9 +208,9 @@ impl Worker {
         }
     }
 
-    fn start(assets: &Path) -> Result<Self, Reason> {
+    fn start(assets: &Path, shared: &Shared) -> Result<Self, Reason> {
         let folder = assets.join("npu");
-        let npu = Runtime::start(&folder)?;
+        let npu = Runtime::start(&folder, || shared.lock().ending)?;
         let memory = Memory::new(PLACES * PLACE);
         // one that works in signed bytes all the way, and one that converts them for the NPU
         let load = |name: &str| load(&npu, &memory, &assets.join("fsr412_lite").join(name).with_extension("wpack"), &folder.join("saved").join(name).with_extension("bin"));

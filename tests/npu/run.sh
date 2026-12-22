@@ -44,7 +44,7 @@ for scene in hd hdquality hddisplaymv qhd; do
   is "${scene}: networks built" "$(calls finish)" "$([ "${scene}" = hd ] && echo 1 || echo 0)"
   is "${scene}: shared" "$(calls 'run 1 1 memory 1 1')" "$(calls run)"
 done
-for fails in register alloc power; do
+for fails in register alloc power busy; do
   play "${fails}" "${npu}" hd npu=1
   is "no ${fails}: pictures" "$(cat "${w}/pictures")" "$(cat "${w}/hd")"
 done

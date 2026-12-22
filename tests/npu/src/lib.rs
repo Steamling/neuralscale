@@ -2,8 +2,9 @@
 //! computer. It runs the network it's given on the CPU, and writes down what it's asked to do in
 //! the file `FAKE_NPU_LOG` names. `run.sh` gives it the names the real ones have.
 //!
-//! `FAKE_NPU_FAILS` names a step that should fail: `device`, `power`, `best` (the options for the
-//! network), `finish`, `load`, `register`, `alloc` or `run` (the third time).
+//! `FAKE_NPU_FAILS` names a step that should fail: `device`, `busy` (the same, but only twice),
+//! `power`, `best` (the options for the network), `finish`, `load`, `register`, `alloc` or `run`
+//! (the third time).
 
 mod network;
 #[allow(dead_code)]
@@ -57,7 +58,8 @@ unsafe extern "C" fn backend_create(_: Handle, _: *const *const Config, out: *mu
 
 unsafe extern "C" fn device_create(_: Handle, config: *const *const Config, out: *mut Handle) -> Code {
     say!("device {}", options(config));
-    if fails("device") {
+    static TIMES: AtomicU32 = AtomicU32::new(0);
+    if fails("device") || fails("busy") && TIMES.fetch_add(1, Relaxed) < 2 {
         return BAD;
     }
     *out = hand(0u32);

@@ -6,6 +6,7 @@ use crate::inputs::Reason;
 use crate::say;
 use std::ffi::{c_void, CStr, CString};
 use std::path::Path;
+use std::time::Duration;
 
 fn why(what: &str, code: qnn::Code) -> Reason { format!("npu_{what}_{code:x}").into() }
 
@@ -198,8 +199,8 @@ pub struct Network {
 }
 
 impl Runtime {
-    /// `folder` has Qualcomm's libraries.
-    pub fn start(folder: &Path) -> Result<Self, Reason> {
+    /// `folder` has Qualcomm's libraries. `ending` says whether the game is.
+    pub fn start(folder: &Path, ending: impl Fn() -> bool) -> Result<Self, Reason> {
         signals::remember();
         load_host(&folder.join("host"));
         let library = |name: &str, everyone| {
@@ -221,23 +222,43 @@ impl Runtime {
         unsafe {
             let system: &SystemProvider = provider(system, c"QnnSystemInterface_getProviders", |p: &SystemProvider| p.version[0] == 1)?;
             let main: &Provider = provider(main, c"QnnInterface_getProviders", |p: &Provider| p.version[0] == 2)?;
-            let mut npu = Self { functions: &main.functions, system: &system.functions, backend: std::ptr::null_mut(), device: std::ptr::null_mut(), power: None };
-            let q = npu.functions;
-            let (Some(backend), Some(device)) = (q.backend_create, q.device_create) else { return Err("npu_old_runtime".into()) };
-            let code = backend(std::ptr::null_mut(), std::ptr::null(), &mut npu.backend);
-            if code != OK || npu.backend.is_null() {
-                return Err(why("backend", code));
+            // It takes the NPU a moment to clear away the last game, and until then it takes no other.
+            const TRIES: u32 = 40;
+            const PAUSE: Duration = Duration::from_millis(250);
+            let mut tries = 1;
+            let npu = loop {
+                match Self::open(&main.functions, &system.functions) {
+                    Err(why) if why.starts_with("npu_device") && tries < TRIES && !ending() => {
+                        tries += 1;
+                        std::thread::sleep(PAUSE);
+                    }
+                    npu => break npu,
+                }
+            };
+            if tries > 1 {
+                say!(INFO, "asked for the NPU {tries} times");
             }
-            let unsigned = NpuOption::unsigned();
-            let unsigned = Config::of(&unsigned);
-            let code = device(std::ptr::null_mut(), [&unsigned as *const Config, std::ptr::null()].as_ptr(), &mut npu.device);
-            if code != OK || npu.device.is_null() {
-                return Err(why("device", code));
-            }
-            npu.power = npu.find_power();
             signals::restore();
-            Ok(npu)
+            npu
         }
+    }
+
+    unsafe fn open(functions: &'static Functions, system: &'static SystemFunctions) -> Result<Self, Reason> {
+        let mut npu = Self { functions, system, backend: std::ptr::null_mut(), device: std::ptr::null_mut(), power: None };
+        let q = npu.functions;
+        let (Some(backend), Some(device)) = (q.backend_create, q.device_create) else { return Err("npu_old_runtime".into()) };
+        let code = backend(std::ptr::null_mut(), std::ptr::null(), &mut npu.backend);
+        if code != OK || npu.backend.is_null() {
+            return Err(why("backend", code));
+        }
+        let unsigned = NpuOption::unsigned();
+        let unsigned = Config::of(&unsigned);
+        let code = device(std::ptr::null_mut(), [&unsigned as *const Config, std::ptr::null()].as_ptr(), &mut npu.device);
+        if code != OK || npu.device.is_null() {
+            return Err(why("device", code));
+        }
+        npu.power = npu.find_power();
+        Ok(npu)
     }
 
     unsafe fn find_power(&self) -> Option<Power> {
