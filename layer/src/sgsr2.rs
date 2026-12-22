@@ -235,7 +235,7 @@ impl Engine for Sgsr2 {
             pad: [0.0; 2],
         };
         self.settings[slot].write(0, bytes(&settings));
-        let timing = self.timer.begin(&cmd);
+        self.timer.begin(&cmd);
 
         for image in [&mut small.packed, &mut small.motion] {
             cmd.write_next(image, Use::READ);
@@ -274,8 +274,8 @@ impl Engine for Sgsr2 {
         }
         hand_over(&cmd, picture, job);
         inputs.give_back(&cmd);
-        self.timer.end(&cmd, timing);
+        self.timer.end(&cmd);
         self.frames += 1;
-        Ok(Done { gpu_us: self.timer.last_us, frames: self.frames, how })
+        Ok(Done { gpu_us: self.timer.last_us, frames: self.frames, how: how.into() })
     }
 }

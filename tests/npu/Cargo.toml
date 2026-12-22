@@ -1,0 +1,15 @@
+[package]
+name = "neuralscale-fake-npu"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Stands in for Qualcomm's NPU libraries, to test without an NPU"
+
+[lib]
+name = "fake_npu"
+crate-type = ["cdylib"]
+test = false
+
+[dependencies]
+libc = "0.2"

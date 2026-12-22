@@ -160,7 +160,7 @@ impl Engine for Fsr3 {
         };
         let params = Params::new(&mut self.steady, job, &inputs, render, reset, sharpness);
         let push = bytes(&params);
-        let timing = self.timer.begin(&cmd);
+        self.timer.begin(&cmd);
 
         for image in [&mut small.motion, &mut small.locks] {
             cmd.write_next(image, Use::READ);
@@ -181,8 +181,8 @@ impl Engine for Fsr3 {
 
         hand_over(&cmd, &large.out, job);
         inputs.give_back(&cmd);
-        self.timer.end(&cmd, timing);
+        self.timer.end(&cmd);
         self.frames += 1;
-        Ok(Done { gpu_us: self.timer.last_us, frames: self.frames, how: "ok_fsr3_gpu" })
+        Ok(Done { gpu_us: self.timer.last_us, frames: self.frames, how: "ok_fsr3_gpu".into() })
     }
 }

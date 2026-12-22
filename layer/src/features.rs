@@ -57,6 +57,8 @@ const FIRST: [usize; 5] = [
 const QUADS_KHR: &CStr = c"VK_KHR_compute_shader_derivatives";
 const QUADS_NV: &CStr = c"VK_NV_compute_shader_derivatives";
 const MUTABLE_EXT: &CStr = c"VK_EXT_mutable_descriptor_type";
+/// For memory shared with the NPU, which only one of the upscalers wants.
+const DMA_BUF: [&CStr; 2] = [c"VK_KHR_external_memory_fd", c"VK_EXT_external_memory_dma_buf"];
 /// Part of Vulkan by now, but a game that asks for an older version still has to name them.
 const OLDER: [&CStr; 4] = [c"VK_KHR_shader_float16_int8", c"VK_KHR_buffer_device_address", c"VK_KHR_shader_integer_dot_product", c"VK_EXT_descriptor_indexing"];
 
@@ -104,10 +106,12 @@ impl Support {
             i8: yes(own.small.shader_int8),
             mutable: yes(own.mutable.mutable_descriptor_type) && arrays,
             address: yes(own.address.buffer_device_address),
+            dma_buf: DMA_BUF.into_iter().all(offered),
         };
         let mut names: Vec<_> = OLDER.into_iter().filter(|n| offered(n)).collect();
         names.extend(has.quads.then_some(quads_name));
         names.extend(has.mutable.then_some(MUTABLE_EXT));
+        names.extend(DMA_BUF.into_iter().filter(|_| has.dma_buf));
         Self { first, has, names }
     }
 

@@ -14,21 +14,19 @@ pub enum Backend {
     Lite,
     LiteNpu,
     Full,
-    FullNpu,
 }
 
 use Backend::*;
 
 /// Every backend by the name it has in the settings, and the name the status file and
 /// Governor show.
-const BACKENDS: [(Backend, &str, &str); 7] = [
+const BACKENDS: [(Backend, &str, &str); 6] = [
     (Auto, "auto", "Auto"),
     (Fsr3, "fsr3", "FSR3.1-GPU"),
     (Sgsr2, "sgsr2", "SGSR2-Adreno"),
     (Lite, "fsr4_1_lite_gpu", "FSR4.1-Lite-GPU"),
     (LiteNpu, "fsr4_1_lite_npu", "FSR4.1-Lite-NPU"),
     (Full, "fsr4_1_full_gpu", "FSR4.1-Full-GPU"),
-    (FullNpu, "fsr4_1_full_npu", "FSR4.1-Full-NPU"),
 ];
 
 impl Backend {
@@ -50,6 +48,10 @@ pub struct Fixed {
     pub not_hdr: bool,
     pub auto_exposure: bool,
     pub no_display_mv: bool,
+    /// How long the NPU waits for the GPU's part of a frame, and the other way around. The driver
+    /// resets a GPU that gets nothing done for half a second, so this has to be a lot shorter,
+    /// except to test on a slow computer.
+    pub npu_wait: Duration,
 }
 
 pub fn fixed() -> &'static Fixed {
@@ -59,6 +61,7 @@ pub fn fixed() -> &'static Fixed {
         not_hdr: var("COLOR").is_some_and(|c| c == "srgb" || c == "pq"),
         auto_exposure: on("AUTO_EXPOSURE"),
         no_display_mv: on("NO_DISPLAY_MV"),
+        npu_wait: Duration::from_millis(var("NPU_WAIT_MS").and_then(|v| v.parse().ok()).unwrap_or(250)),
     })
 }
 

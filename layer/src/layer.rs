@@ -215,14 +215,15 @@ unsafe extern "system" fn create_device(physical: vk::PhysicalDevice, info: *con
     let properties = instance.raw.get_physical_device_properties(physical);
     let family = if info.queue_create_info_count > 0 { (*info.p_queue_create_infos).queue_family_index as usize } else { 0 };
     let timed = instance.raw.get_physical_device_queue_family_properties(physical).get(family).is_some_and(|q| q.timestamp_valid_bits != 0);
-    let gpu = Gpu::new(raw.clone(), has, instance.raw.get_physical_device_memory_properties(physical), timed.then_some(properties.limits.timestamp_period));
+    let file_types = next(device, c"vkGetMemoryFdPropertiesKHR".as_ptr()).map(|f| std::mem::transmute::<unsafe extern "system" fn(), vk::PFN_vkGetMemoryFdPropertiesKHR>(f));
+    let gpu = Gpu::new(raw.clone(), has, instance.raw.get_physical_device_memory_properties(physical), timed.then_some(properties.limits.timestamp_period), file_types);
     let driver = properties.device_name_as_c_str().unwrap_or(c"?").to_string_lossy().into_owned();
     say!(INFO, "on {driver}: {has:?}");
 
     let mut control = Control::new();
     let mut status = Status::new(driver);
     let live = control.now();
-    status.write(&live, &Frame::default(), &Outcome { tag: live.backend.tag(), npu_state: "standby", reason: "standby".into(), ..Default::default() });
+    status.write(&live, &Frame::default(), &Outcome { tag: live.backend.tag(), reason: "standby".into(), ..Default::default() });
     let work = Work { upscaler: Upscaler::new(gpu, settings::fixed().assets.clone()), control, status };
     put(&DEVICES, loader::owner(device), Device { raw, next, images: Default::default(), mailboxes: Default::default(), work: Mutex::new(Some(work)) });
     result

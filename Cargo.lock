@@ -42,6 +42,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "neuralscale-fake-npu"
+version = "1.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "neuralscale-fake-vulkan"
 version = "0.1.0"
 dependencies = [

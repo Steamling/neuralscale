@@ -4,6 +4,7 @@ use crate::fsr3::Fsr3;
 use crate::fsr4::Fsr4;
 use crate::fsr4_full::Full;
 use crate::fsr4_lite::Lite;
+use crate::fsr4_npu::LiteNpu;
 use crate::gpu::{Commands, Gpu, Rect, Use, Views};
 use crate::inputs::{Done, Job, Reason};
 use crate::say;
@@ -18,7 +19,6 @@ use std::sync::Arc;
 pub struct Outcome {
     pub active: bool,
     pub npu: bool,
-    pub npu_state: &'static str,
     pub tag: &'static str,
     pub reason: Reason,
     pub gpu_us: u32,
@@ -31,6 +31,9 @@ pub trait Engine: Sized {
     /// Start over on the next frame, as after a scene cut.
     fn reset(&mut self);
     fn upscale(&mut self, views: &mut Views, commands: vk::CommandBuffer, job: &Job) -> Result<Done, Reason>;
+    /// Whether the last frame went through the NPU and how many microseconds that took, if it can
+    /// use one.
+    fn npu(&self) -> Option<(bool, u32)> { None }
 }
 
 /// An upscaler that's set up the first time it's needed. If that fails, it isn't tried again.
@@ -41,6 +44,7 @@ pub struct Upscaler {
     fsr3: Slot<Fsr3>,
     sgsr2: Slot<Sgsr2>,
     lite: Slot<Fsr4<Lite>>,
+    lite_npu: Slot<Fsr4<LiteNpu>>,
     full: Slot<Fsr4<Full>>,
     last: Option<Backend>,
     assets: PathBuf,
@@ -49,7 +53,7 @@ pub struct Upscaler {
 
 impl Upscaler {
     pub fn new(gpu: Arc<Gpu>, assets: PathBuf) -> Self {
-        Self { views: Views::default(), fsr3: None, sgsr2: None, lite: None, full: None, last: None, assets, gpu }
+        Self { views: Views::default(), fsr3: None, sgsr2: None, lite: None, lite_npu: None, full: None, last: None, assets, gpu }
     }
 
     fn reset(&mut self) {
@@ -61,6 +65,7 @@ impl Upscaler {
         reset(&mut self.fsr3);
         reset(&mut self.sgsr2);
         reset(&mut self.lite);
+        reset(&mut self.lite_npu);
         reset(&mut self.full);
     }
 
@@ -75,8 +80,9 @@ impl Upscaler {
         match backend {
             Backend::Auto | Backend::Fsr3 => attempt(&mut self.fsr3, gpu, assets, views, commands, job),
             Backend::Sgsr2 => attempt(&mut self.sgsr2, gpu, assets, views, commands, job),
-            Backend::Lite | Backend::LiteNpu => attempt(&mut self.lite, gpu, assets, views, commands, job),
-            Backend::Full | Backend::FullNpu => attempt(&mut self.full, gpu, assets, views, commands, job),
+            Backend::Lite => attempt(&mut self.lite, gpu, assets, views, commands, job),
+            Backend::LiteNpu => attempt(&mut self.lite_npu, gpu, assets, views, commands, job),
+            Backend::Full => attempt(&mut self.full, gpu, assets, views, commands, job),
         }
     }
 
@@ -92,21 +98,24 @@ impl Upscaler {
             self.reset();
         }
         let order: &[Backend] = match wanted {
-            Backend::Full | Backend::FullNpu => &[wanted, Backend::Lite, Backend::Fsr3],
+            Backend::Full => &[wanted, Backend::Lite, Backend::Fsr3],
             Backend::Fsr3 | Backend::Auto => &[Backend::Fsr3],
             _ => &[wanted, Backend::Fsr3],
         };
         let mut why = None;
-        for backend in order {
-            match self.attempt(*backend, commands, job) {
+        for &backend in order {
+            match self.attempt(backend, commands, job) {
                 Ok(done) => {
-                    let tag = match (*backend == wanted, *backend) {
+                    let (npu, npu_us) = self.lite_npu.as_ref().filter(|_| backend == Backend::LiteNpu).and_then(|e| e.as_ref().ok()?.npu()).unwrap_or_default();
+                    let tag = match (backend == wanted, backend) {
+                        // until the NPU is ready, or when it won't work, the GPU does it all
+                        (true, Backend::LiteNpu) if !npu => Backend::Lite.tag(),
                         (true, _) => wanted.tag(),
                         (_, Backend::Lite) => Backend::Lite.tag(),
                         _ if wanted == Backend::Sgsr2 => "FSR3.1-GPU (SGSR2 fallback)",
                         _ => "FSR3.1-GPU (fallback)",
                     };
-                    return Outcome { active: true, tag, reason: why.unwrap_or(done.how.into()), gpu_us: done.gpu_us, frames: done.frames, ..Default::default() };
+                    return Outcome { active: true, tag, reason: why.unwrap_or(done.how), gpu_us: done.gpu_us, npu, npu_us, frames: done.frames };
                 }
                 // what kept the one that was asked for from working says the most
                 Err(reason) => why = why.or(Some(reason)),

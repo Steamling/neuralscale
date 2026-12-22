@@ -59,7 +59,7 @@ pub type Reason = Cow<'static, str>;
 pub struct Done {
     pub gpu_us: u32,
     pub frames: u64,
-    pub how: &'static str,
+    pub how: Reason,
 }
 
 fn has_depth_aspect(format: vk::Format) -> bool {

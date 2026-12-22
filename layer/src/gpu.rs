@@ -4,6 +4,7 @@
 use ash::vk;
 use std::ffi::CString;
 use std::path::Path;
+use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
 
 /// What FSR 4 needs from the driver.
@@ -18,6 +19,8 @@ pub struct Has {
     pub mutable: bool,
     /// Buffers shaders reach by their address.
     pub address: bool,
+    /// Memory that comes from another device as a file.
+    pub dma_buf: bool,
 }
 
 pub struct Gpu {
@@ -26,11 +29,13 @@ pub struct Gpu {
     memory: vk::PhysicalDeviceMemoryProperties,
     /// Nanoseconds per timestamp tick, if the queue can take timestamps.
     tick_ns: Option<f32>,
+    /// Says which kinds of memory a dma-buf can be.
+    file_types: Option<vk::PFN_vkGetMemoryFdPropertiesKHR>,
 }
 
 impl Gpu {
-    pub fn new(dev: ash::Device, has: Has, memory: vk::PhysicalDeviceMemoryProperties, tick_ns: Option<f32>) -> Arc<Self> {
-        Arc::new(Self { dev, has, memory, tick_ns: tick_ns.filter(|t| *t > 0.0) })
+    pub fn new(dev: ash::Device, has: Has, memory: vk::PhysicalDeviceMemoryProperties, tick_ns: Option<f32>, file_types: Option<vk::PFN_vkGetMemoryFdPropertiesKHR>) -> Arc<Self> {
+        Arc::new(Self { dev, has, memory, tick_ns: tick_ns.filter(|t| *t > 0.0), file_types: file_types.filter(|_| has.dma_buf) })
     }
 
     /// A memory type with the wanted properties, or any that's allowed.
@@ -75,6 +80,24 @@ owned! {
     Pipeline(vk::Pipeline) destroy_pipeline;
     DescriptorPool(vk::DescriptorPool) destroy_descriptor_pool;
     QueryPool(vk::QueryPool) destroy_query_pool;
+    Event(vk::Event) destroy_event;
+}
+
+impl Event {
+    pub fn new(gpu: &Arc<Gpu>) -> Option<Self> { Some(Self { raw: unsafe { gpu.dev.create_event(&vk::EventCreateInfo::default(), None) }.ok()?, gpu: gpu.clone() }) }
+}
+
+/// Things the GPU may still be using, with the frame they were last used in.
+pub struct Old<T>(Vec<(u64, T)>);
+
+impl<T> Default for Old<T> {
+    fn default() -> Self { Self(Vec::new()) }
+}
+
+impl<T> Old<T> {
+    pub fn keep(&mut self, frame: u64, thing: Option<T>) { self.0.extend(thing.map(|t| (frame, t))); }
+    /// Lets go of what no frame can be using any more.
+    pub fn tidy(&mut self, frame: u64) { self.0.retain(|(last, _)| frame.wrapping_sub(*last) <= SLOTS as u64); }
 }
 
 /// Frames that can be on their way at once, each with descriptors and settings of its own: the GPU
@@ -164,7 +187,56 @@ impl Buffer {
         Some(b)
     }
 
+    /// The CPU reads it as well, and a lot of it.
+    pub fn read_back(gpu: &Arc<Gpu>, size: u64, usage: vk::BufferUsageFlags) -> Option<Self> {
+        type M = vk::MemoryPropertyFlags;
+        let mut b = Self::new(gpu, size, usage, M::HOST_VISIBLE | M::HOST_COHERENT | M::HOST_CACHED)?;
+        b.at = unsafe { gpu.dev.map_memory(b.memory.raw, 0, size, vk::MemoryMapFlags::empty()) }.ok()?.cast();
+        Some(b)
+    }
+
+    /// Memory another device made, as a dma-buf.
+    pub fn from_file(gpu: &Arc<Gpu>, file: i32, size: u64, usage: vk::BufferUsageFlags) -> Option<Self> {
+        const DMA_BUF: vk::ExternalMemoryHandleTypeFlags = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
+        let mut from = vk::ExternalMemoryBufferCreateInfo::default().handle_types(DMA_BUF);
+        let info = vk::BufferCreateInfo::default().size(size).usage(usage).push_next(&mut from);
+        let buffer = RawBuffer { raw: unsafe { gpu.dev.create_buffer(&info, None) }.ok()?, gpu: gpu.clone() };
+        let need = unsafe { gpu.dev.get_buffer_memory_requirements(buffer.raw) };
+        let mut types = vk::MemoryFdPropertiesKHR::default();
+        let asked = unsafe { gpu.file_types?(gpu.dev.handle(), DMA_BUF, file, &mut types) };
+        let allowed = need.memory_type_bits & types.memory_type_bits;
+        if asked != vk::Result::SUCCESS || allowed == 0 || need.size > size {
+            return None;
+        }
+        // Vulkan takes the file it's given if all goes well, so it gets one of its own
+        let own = unsafe { libc::fcntl(file, libc::F_DUPFD_CLOEXEC, 0) };
+        let mut import = vk::ImportMemoryFdInfoKHR::default().handle_type(DMA_BUF).fd(own);
+        let info = vk::MemoryAllocateInfo::default().allocation_size(size).memory_type_index(allowed.trailing_zeros()).push_next(&mut import);
+        let Ok(raw) = (unsafe { gpu.dev.allocate_memory(&info, None) }) else {
+            unsafe { libc::close(own) };
+            return None;
+        };
+        let memory = Memory { raw, gpu: gpu.clone() };
+        unsafe { gpu.dev.bind_buffer_memory(buffer.raw, memory.raw, 0) }.ok()?;
+        Some(Self { buffer, memory, at: std::ptr::null_mut(), size })
+    }
+
     pub fn raw(&self) -> vk::Buffer { self.buffer.raw }
+
+    /// Where the CPU sees it. Null if it doesn't.
+    pub fn at(&self) -> *mut u8 { self.at }
+
+    /// Clears it from the CPU.
+    pub fn zero(&self) {
+        assert!(!self.at.is_null());
+        unsafe { self.at.write_bytes(0, self.size as usize) }
+    }
+
+    /// One of the numbers in it, which the GPU may change at any time.
+    pub fn word(&self, i: usize) -> *const AtomicU32 {
+        assert!(!self.at.is_null() && (i + 1) * 4 <= self.size as usize);
+        unsafe { self.at.cast::<AtomicU32>().add(i) }
+    }
 
     pub fn write(&mut self, offset: usize, data: &[u8]) {
         assert!(!self.at.is_null() && offset + data.len() <= self.size as usize);
@@ -390,6 +462,15 @@ impl Use {
     pub const COPY_FROM: Self = Self::new(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::PipelineStageFlags::TRANSFER, vk::AccessFlags::TRANSFER_READ);
     pub const COPY_TO: Self = Self::new(vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::PipelineStageFlags::TRANSFER, vk::AccessFlags::TRANSFER_WRITE);
 
+    /// The CPU has written it, or is going to read it.
+    pub const CPU_WRITE: Self = Self::new(vk::ImageLayout::GENERAL, vk::PipelineStageFlags::HOST, vk::AccessFlags::HOST_WRITE);
+    pub const CPU_READ: Self = Self::new(vk::ImageLayout::GENERAL, vk::PipelineStageFlags::HOST, vk::AccessFlags::HOST_READ);
+    pub const CLEAR_OR_CPU: Self = Self::new(
+        vk::ImageLayout::GENERAL,
+        vk::PipelineStageFlags::from_raw(Self::CLEAR.stage.as_raw() | Self::CPU_READ.stage.as_raw()),
+        vk::AccessFlags::from_raw(Self::CLEAR.access.as_raw() | Self::CPU_READ.access.as_raw()),
+    );
+
     /// The game may have written the image, by any means.
     pub fn game_wrote(layout: vk::ImageLayout) -> Self { Self::new(layout, vk::PipelineStageFlags::ALL_COMMANDS, vk::AccessFlags::MEMORY_WRITE) }
     /// The game may do anything with the image.
@@ -435,6 +516,12 @@ impl Commands<'_> {
         unsafe { self.gpu.dev.cmd_pipeline_barrier(self.raw, from.stage, to.stage, vk::DependencyFlags::empty(), &[barrier], &[], &[]) }
     }
 
+    /// The same, for something that happens outside the GPU: it's done when `event` is set.
+    pub fn wait_for(&self, event: vk::Event, from: Use, to: Use) {
+        let barrier = vk::MemoryBarrier::default().src_access_mask(from.access).dst_access_mask(to.access);
+        unsafe { self.gpu.dev.cmd_wait_events(self.raw, &[event], from.stage, to.stage, &[barrier], &[], &[]) }
+    }
+
     /// Gets our own image ready to be written by the next pass. `last` is how it was used before.
     pub fn write_next(&self, image: &Image, last: Use) { self.change(image.raw(), last.of(image.ready), Use::WRITE) }
 
@@ -455,6 +542,9 @@ impl Commands<'_> {
     }
 
     pub fn zero(&self, buffer: &Buffer) { unsafe { self.gpu.dev.cmd_fill_buffer(self.raw, buffer.raw(), 0, vk::WHOLE_SIZE, 0) } }
+
+    /// Writes one number into a buffer.
+    pub fn fill(&self, buffer: &Buffer, at: u64, value: u32) { unsafe { self.gpu.dev.cmd_fill_buffer(self.raw, buffer.raw(), at, 4, value) } }
 
     pub fn copy_buffer(&self, from: &Buffer, to: &Buffer) {
         let all = vk::BufferCopy { src_offset: 0, dst_offset: 0, size: from.size };
@@ -492,6 +582,14 @@ impl Commands<'_> {
     }
 
     /// Copies one pixel to another in the same image, which has to be in the general layout.
+    /// Copies a part of an image to the same place in another of the same format.
+    pub fn copy_exactly(&self, from: vk::Image, to: vk::Image, area: Rect) {
+        let part = vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 };
+        let at = vk::Offset3D { x: area.x, y: area.y, z: 0 };
+        let copy = vk::ImageCopy { src_subresource: part, src_offset: at, dst_subresource: part, dst_offset: at, extent: vk::Extent3D { width: area.w, height: area.h, depth: 1 } };
+        unsafe { self.gpu.dev.cmd_copy_image(self.raw, from, Use::COPY_FROM.layout, to, Use::COPY_TO.layout, &[copy]) }
+    }
+
     pub fn copy_pixel(&self, image: &Image, from: i32, to: i32) {
         let at = |x| vk::Offset3D { x, y: 0, z: 0 };
         let copy = vk::ImageCopy { src_subresource: LAYER, src_offset: at(from), dst_subresource: LAYER, dst_offset: at(to), extent: vk::Extent3D { width: 1, height: 1, depth: 1 } };
@@ -525,45 +623,73 @@ pub fn bytes<T: Copy>(value: &T) -> &[u8] {
 /// read when its slot comes round again.
 pub struct Timer {
     pool: Option<QueryPool>,
-    pending: [bool; SLOTS],
+    /// What was measured in each slot, and hasn't been read.
+    pending: [Pending; SLOTS],
     next: usize,
+    /// The slot in use.
+    now: usize,
     pub last_us: u32,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Pending {
+    #[default]
+    Nothing,
+    Frame,
+    /// With a pause in it that doesn't count.
+    Paused,
+}
+
 impl Timer {
+    /// The start, the end, and the start and end of a pause.
     const PER_SLOT: u32 = 4;
 
     pub fn new(gpu: &Arc<Gpu>) -> Self {
         let info = vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(SLOTS as u32 * Self::PER_SLOT);
         let pool = gpu.tick_ns.and_then(|_| unsafe { gpu.dev.create_query_pool(&info, None) }.ok());
-        Self { pool: pool.map(|raw| QueryPool { raw, gpu: gpu.clone() }), pending: [false; SLOTS], next: 0, last_us: 0 }
+        Self { pool: pool.map(|raw| QueryPool { raw, gpu: gpu.clone() }), pending: Default::default(), next: 0, now: 0, last_us: 0 }
     }
 
-    pub fn begin(&mut self, cmd: &Commands) -> usize {
-        let slot = self.next;
-        let (Some(pool), Some(tick)) = (&self.pool, cmd.gpu.tick_ns) else { return slot };
-        self.next = (slot + 1) % SLOTS;
-        let first = slot as u32 * Self::PER_SLOT;
-        if std::mem::take(&mut self.pending[slot]) {
-            let mut at = [0u64; 2];
-            let read = unsafe { cmd.gpu.dev.get_query_pool_results(pool.raw, first, &mut at, vk::QueryResultFlags::TYPE_64) };
-            if read.is_ok() && at[1] >= at[0] {
-                let us = (at[1] - at[0]) as f64 * f64::from(tick) * 1e-3;
-                if us < 500_000.0 {
-                    self.last_us = (us + 0.5) as u32;
-                }
+    pub fn begin(&mut self, cmd: &Commands) {
+        let (Some(pool), Some(tick)) = (&self.pool, cmd.gpu.tick_ns) else { return };
+        self.now = self.next;
+        self.next = (self.now + 1) % SLOTS;
+        let first = self.now as u32 * Self::PER_SLOT;
+        let pending = std::mem::take(&mut self.pending[self.now]);
+        let mut at = [0u64; 4];
+        let count = match pending {
+            Pending::Nothing => 0,
+            Pending::Frame => 2,
+            Pending::Paused => 4,
+        };
+        if count > 0 && unsafe { cmd.gpu.dev.get_query_pool_results(pool.raw, first, &mut at[..count], vk::QueryResultFlags::TYPE_64) }.is_ok() {
+            let us = (at[1].saturating_sub(at[0]).saturating_sub(at[3].saturating_sub(at[2]))) as f64 * f64::from(tick) * 1e-3;
+            if us < 500_000.0 {
+                self.last_us = (us + 0.5) as u32;
             }
         }
-        unsafe {
-            cmd.gpu.dev.cmd_reset_query_pool(cmd.raw, pool.raw, first, Self::PER_SLOT);
-            cmd.gpu.dev.cmd_write_timestamp(cmd.raw, vk::PipelineStageFlags::TOP_OF_PIPE, pool.raw, first);
-        }
-        slot
+        unsafe { cmd.gpu.dev.cmd_reset_query_pool(cmd.raw, pool.raw, first, Self::PER_SLOT) };
+        self.stamp(cmd, vk::PipelineStageFlags::TOP_OF_PIPE, 0);
     }
 
-    pub fn end(&mut self, cmd: &Commands, slot: usize) {
-        let Some(pool) = &self.pool else { return };
-        unsafe { cmd.gpu.dev.cmd_write_timestamp(cmd.raw, vk::PipelineStageFlags::BOTTOM_OF_PIPE, pool.raw, slot as u32 * Self::PER_SLOT + 1) }
-        self.pending[slot] = true;
+    pub fn end(&mut self, cmd: &Commands) {
+        self.stamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, 1);
+        if self.pending[self.now] == Pending::Nothing {
+            self.pending[self.now] = Pending::Frame;
+        }
+    }
+
+    /// Stops counting while the GPU waits for something else.
+    pub fn pause(&mut self, cmd: &Commands) { self.stamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, 2) }
+
+    pub fn resume(&mut self, cmd: &Commands) {
+        self.stamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, 3);
+        self.pending[self.now] = Pending::Paused;
+    }
+
+    fn stamp(&self, cmd: &Commands, stage: vk::PipelineStageFlags, which: u32) {
+        if let Some(pool) = &self.pool {
+            unsafe { cmd.gpu.dev.cmd_write_timestamp(cmd.raw, stage, pool.raw, self.now as u32 * Self::PER_SLOT + which) }
+        }
     }
 }

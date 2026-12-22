@@ -65,8 +65,8 @@ impl Status {
         self.written = Some(Instant::now());
         let ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_millis());
         let text = format!(
-            "driver={}\nbackend={}\nbackend_tag={}\nsharpness={:.2}\nenabled={}\nactive={}\nnpu={}\nnpu_state={}\napi={}\nquality={}\nrender={}x{}\noutput={}x{}\ngpu_us={}\nhtp_us={}\ndispatches={}\nreason={}\nts_ms={}\n",
-            self.driver, live.backend.name(), done.tag, live.sharpness, u8::from(live.enabled), u8::from(done.active), u8::from(done.npu), done.npu_state,
+            "driver={}\nbackend={}\nbackend_tag={}\nsharpness={:.2}\nenabled={}\nactive={}\nnpu={}\napi={}\nquality={}\nrender={}x{}\noutput={}x{}\ngpu_us={}\nnpu_us={}\nframes={}\nreason={}\nts_ms={}\n",
+            self.driver, live.backend.name(), done.tag, live.sharpness, u8::from(live.enabled), u8::from(done.active), u8::from(done.npu),
             api_name(frame.api), quality_name(frame), frame.render_w, frame.render_h, frame.output_w, frame.output_h, done.gpu_us, done.npu_us, done.frames, done.reason, ms,
         );
         // written next to it and moved into place, so it's never read half finished

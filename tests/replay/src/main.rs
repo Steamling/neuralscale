@@ -11,7 +11,7 @@
 mod scene;
 
 use ash::vk::{self, Handle};
-use neuralscale_proto::{Bell, Frame, ImageRef, Mailbox, Ring};
+use neuralscale_proto::{flag, Bell, Frame, ImageRef, Mailbox, Ring};
 use scene::{Scenario, SCENARIOS};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -188,7 +188,11 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
     run()?;
     println!("{}: the layer is {}", s.name, if mailbox.answered(7) { "there" } else { "missing" });
 
-    for t in 0..frames {
+    // The NPU takes a while to get ready. Until it is, the first frame is played again and again.
+    let status = std::env::var_os("NEURALSCALE_STATUS_FILE").unwrap_or_default();
+    let mut waiting = std::env::var("REPLAY_WAIT_FOR").ok();
+    let (mut t, mut seq, waited) = (0, 100, waiting.is_some());
+    while t < frames {
         let (render, jitter) = (s.render_at(t), scene::jitter(t));
         for y in 0..s.render[1] {
             for x in 0..s.render[0] {
@@ -216,8 +220,8 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
         unsafe { d.cmd_clear_color_image(c, output.raw, output.layout, &vk::ClearColorValue { float32: [1.0, 0.0, 1.0, 1.0] }, &[whole]) };
         gpu.change(c, &mut output, vk::ImageLayout::GENERAL);
 
-        let seq = 100 + u64::from(t);
-        let frame = Frame {
+        seq += 1;
+        let mut frame = Frame {
             color: color.give(),
             depth: depth.give(),
             motion: motion.give(),
@@ -226,6 +230,9 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
             exposure: if s.exposure { exposure.give() } else { ImageRef::default() },
             ..s.frame(t)
         };
+        if waited && t == 0 {
+            frame.flags |= flag::RESET;
+        }
         mailbox.put(seq, &frame);
         gpu.ring(c, &mail, Ring::Frame, seq);
         let drawn = if mailbox.drawn(seq) { "drawn" } else { "left alone" };
@@ -233,14 +240,22 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
         unsafe { d.end_command_buffer(c) }?;
         if std::env::var_os("REPLAY_DRY").is_some() {
             println!("frame {t} {drawn}, not run");
+            t += 1;
             continue;
         }
         run()?;
+        if let Some(line) = &waiting {
+            if std::fs::read_to_string(&status).is_ok_and(|s| s.lines().any(|l| l == line)) {
+                waiting = None;
+            }
+            continue;
+        }
         let picture = output.pixels.bytes();
         println!("frame {t} {drawn} {:08x}", crc32(picture));
         if let Some(prefix) = dump {
             std::fs::write(format!("{prefix}-{t}.raw"), picture)?;
         }
+        t += 1;
     }
     unsafe {
         d.device_wait_idle()?;

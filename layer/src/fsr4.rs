@@ -97,9 +97,18 @@ impl Images {
     }
 }
 
+/// The game's picture.
+#[derive(Clone, Copy)]
+pub struct Color {
+    pub view: vk::ImageView,
+    pub image: vk::Image,
+    pub format: vk::Format,
+}
+
 /// One frame, as the network gets it.
+#[derive(Clone, Copy)]
 pub struct Shot {
-    pub color: vk::ImageView,
+    pub color: Color,
     pub depth: vk::ImageView,
     pub motion: vk::ImageView,
     /// Where the finished picture goes: `Images::out`, or straight into the game's image.
@@ -109,6 +118,11 @@ pub struct Shot {
     pub meter: Meter,
     /// Measure how bright the frame is first.
     pub measure: bool,
+}
+
+impl Shot {
+    /// The same frame, but with a copy of the game's picture.
+    pub fn with_color(self, view: vk::ImageView) -> Self { Self { color: Color { view, ..self.color }, ..self } }
 }
 
 pub trait Network: Sized {
@@ -123,7 +137,14 @@ pub trait Network: Sized {
     fn prepare(&mut self, _cmd: &Commands) {}
 
     /// Runs every pass. Says how, for the status file.
-    fn run(&mut self, cmd: &Commands, images: &Images, shot: &Shot) -> &'static str;
+    fn run(&mut self, cmd: &Commands, timer: &mut Timer, images: &Images, shot: &Shot) -> Reason;
+
+    /// Another upscaler has been at work since the last frame.
+    fn forget(&mut self) {}
+
+    /// Whether the last frame went through the NPU and how many microseconds that took, if the
+    /// network can use one.
+    fn npu(&self) -> Option<(bool, u32)> { None }
 }
 
 pub struct Fsr4<N> {
@@ -171,6 +192,7 @@ impl<N: Network> Engine for Fsr4<N> {
     fn reset(&mut self) {
         self.reset = true;
         self.steady.forget();
+        self.network.forget();
     }
 
     fn upscale(&mut self, views: &mut Views, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
@@ -189,7 +211,7 @@ impl<N: Network> Engine for Fsr4<N> {
 
         let gpu = self.gpu.clone();
         let cmd = Commands { gpu: &gpu, raw };
-        let slot = self.timer.begin(&cmd);
+        self.timer.begin(&cmd);
         if !self.started {
             self.images.clear(&cmd);
             self.network.prepare(&cmd);
@@ -203,9 +225,9 @@ impl<N: Network> Engine for Fsr4<N> {
         }
         let measure = self.expose(&cmd, job, reset);
 
-        let shot = self.shot(job, (*color, *depth, *motion, direct.unwrap_or(self.images.out.view())), render, reset, measure);
+        let shot = self.shot(job, (Color { view: *color, image: job.color.image, format: job.color.format }, *depth, *motion, direct.unwrap_or(self.images.out.view())), render, reset, measure);
         cmd.wait(Use::game_wrote(vk::ImageLayout::GENERAL), Use::SHADER);
-        let how = self.network.run(&cmd, &self.images, &shot);
+        let how = self.network.run(&cmd, &mut self.timer, &self.images, &shot);
 
         if direct.is_some() {
             cmd.change(job.output.image, Use::WRITE, Use::game(layout));
@@ -214,10 +236,12 @@ impl<N: Network> Engine for Fsr4<N> {
             cmd.change(self.images.out.raw(), Use::COPY_FROM, Use::WRITE);
         }
         inputs.give_back(&cmd);
-        self.timer.end(&cmd, slot);
+        self.timer.end(&cmd);
         self.frames += 1;
         Ok(Done { gpu_us: self.timer.last_us, frames: self.frames, how })
     }
+
+    fn npu(&self) -> Option<(bool, u32)> { self.network.npu() }
 }
 
 impl<N: Network> Fsr4<N> {
@@ -251,7 +275,7 @@ impl<N: Network> Fsr4<N> {
         measure
     }
 
-    fn shot(&mut self, job: &Job, views: (vk::ImageView, vk::ImageView, vk::ImageView, vk::ImageView), render: (u32, u32), reset: bool, measure: bool) -> Shot {
+    fn shot(&mut self, job: &Job, views: (Color, vk::ImageView, vk::ImageView, vk::ImageView), render: (u32, u32), reset: bool, measure: bool) -> Shot {
         let (color, depth, motion, out) = views;
         let (w, h) = (OUT_W as f32, OUT_H as f32);
         let (rw, rh) = (render.0 as f32, render.1 as f32);

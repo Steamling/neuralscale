@@ -26,7 +26,7 @@ run() {  # $1 old|new, $2 backend, $3 scenario, $4 frames, rest: VAR=value
     VK_LAYER_PATH="${to}" VK_INSTANCE_LAYERS=VK_LAYER_STEAMLING_neuralscale \
     timeout 900 "${replay}" "${s}" "${n}" $([ "${KEEP:-0}" = 1 ] && echo "${to}/${b}-${s}") > "${to}/pictures" 2> "${to}/log" || echo "exit $?" >> "${to}/pictures"
   # not the clock and the measured times, nor how far the count was when it was last written
-  sed -i -E '/^(gpu_us|htp_us|dispatches|ts_ms)=/d' "${to}/status" 2>/dev/null
+  sed -i -E '/^(gpu_us|npu_us|frames|ts_ms)=/d' "${to}/status" 2>/dev/null
 }
 good=0 bad=0
 check() {

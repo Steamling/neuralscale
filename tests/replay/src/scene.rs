@@ -118,7 +118,7 @@ impl Scenario {
 
     pub fn motion_size(&self) -> [u32; 2] { if self.flags & flag::DISPLAY_RES_MV != 0 { self.output } else { self.render } }
 
-    pub fn render_at(&self, t: u32) -> [u32; 2] { if self.smaller.is_some_and(|from| t >= from) { self.render.map(|s| s * 3 / 4 & !1) } else { self.render } }
+    pub fn render_at(&self, t: u32) -> [u32; 2] { if self.smaller.is_some_and(|from| t >= from) { self.render.map(|s| (s * 3 / 4) & !1) } else { self.render } }
 
     /// Everything about a frame but its images.
     pub fn frame(&self, t: u32) -> Frame {

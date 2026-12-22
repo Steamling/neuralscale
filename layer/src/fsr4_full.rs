@@ -3,7 +3,7 @@
 //! a pointer to their settings.
 
 use crate::fsr4::{Images, Network, Shot, OUT_H, OUT_W};
-use crate::gpu::{self, bind_at, binding, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Has, Layout, Pass, Sampler, Use, SAMPLED, SAMPLER, SLOTS, STORAGE, STORAGE_BUFFER};
+use crate::gpu::{self, bind_at, binding, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Has, Layout, Pass, Sampler, Timer, Use, SAMPLED, SAMPLER, SLOTS, STORAGE, STORAGE_BUFFER};
 use crate::inputs::Reason;
 use crate::say;
 use ash::vk;
@@ -84,7 +84,7 @@ impl Network for Full {
     const TAG: &'static str = "411";
 
     fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason> {
-        let Has { f16, dot, quads, i8, mutable, address } = gpu.has;
+        let Has { f16, dot, quads, i8, mutable, address, .. } = gpu.has;
         if !(f16 && dot && quads && i8 && mutable && address) {
             say!(WARN, "FSR 4.1 Full needs a newer graphics driver");
             return Err(format!("missing_vk_mut_{}_i8_{}_dot_{}_deriv_{}", u8::from(mutable), u8::from(i8), u8::from(dot), u8::from(quads)).into());
@@ -100,7 +100,7 @@ impl Network for Full {
 
     fn prepare(&mut self, cmd: &Commands) { cmd.zero(&self.scratch); }
 
-    fn run(&mut self, cmd: &Commands, images: &Images, shot: &Shot) -> &'static str {
+    fn run(&mut self, cmd: &Commands, _: &mut Timer, images: &Images, shot: &Shot) -> Reason {
         let slot = self.slot;
         self.slot = (slot + 1) % SLOTS;
         self.settings.write(slot * STRIDE, bytes(&shot.settings));
@@ -129,7 +129,7 @@ impl Network for Full {
             let (x, y) = if pass == METER { (shot.render.0.div_ceil(64), shot.render.1.div_ceil(64)) } else { groups(pass) };
             cmd.dispatch(&self.passes[pass], std::mem::take(&mut sets), &push, x, y);
         }
-        "ok_fsr411_full_gpu"
+        "ok_fsr411_full_gpu".into()
     }
 }
 
@@ -188,19 +188,19 @@ impl Full {
             (12, read(&images.history)),
             (13, Bind::Sampled(shot.motion)),
             (14, Bind::Sampled(shot.depth)),
-            (15, Bind::Sampled(shot.color)),
+            (15, Bind::Sampled(shot.color.view)),
             (16, read(&images.recurrent)),
             (29, read(&images.exposure)),
             (POSTPASS_IMAGES + 1, write(&images.history)),
             (POSTPASS_IMAGES + 2, Bind::Storage(shot.out)),
             (POSTPASS_IMAGES + 6, write(&images.recurrent)),
-            (POSTPASS_IMAGES + 15, Bind::Sampled(shot.color)),
+            (POSTPASS_IMAGES + 15, Bind::Sampled(shot.color.view)),
             (POSTPASS_IMAGES + 21, read(&images.moved)),
             (POSTPASS_IMAGES + 29, read(&images.exposure)),
             (METER_IMAGES, write(&images.counter)),
             (METER_IMAGES + 1, write(&images.mip)),
             (METER_IMAGES + 2, write(&images.exposure)),
-            (METER_COLOR, Bind::Sampled(shot.color)),
+            (METER_COLOR, Bind::Sampled(shot.color.view)),
         ];
         let set = self.sets[slot * SETS + IMAGES];
         bind_at(&self.gpu, &places.map(|(at, what)| (set, 1, at, what)));

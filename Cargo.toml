@@ -1,7 +1,7 @@
 [workspace]
-members = ["proto", "layer", "bridges", "tests/replay", "tests/dll/vulkan"]
+members = ["proto", "layer", "bridges", "tests/replay", "tests/npu", "tests/dll/vulkan"]
 # The DLL is built on its own, for Windows: see scripts/build.sh.
-default-members = ["proto", "layer", "tests/replay"]
+default-members = ["proto", "layer", "tests/replay", "tests/npu"]
 resolver = "2"
 
 [profile.release]

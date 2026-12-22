@@ -1,7 +1,7 @@
 //! FSR 4.1.2 Lite: AMD's 1080p network cut down to three blocks, in 8-bit integers.
 
 use crate::fsr4::{Images, Network, Shot};
-use crate::gpu::{self, bind, binding, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Has, Layout, Pass, Sampler, Use, SAMPLED, SAMPLER, SLOTS, STORAGE, STORAGE_BUFFER, UNIFORM};
+use crate::gpu::{self, bind, binding, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Has, Layout, Pass, Sampler, Timer, Use, SAMPLED, SAMPLER, SLOTS, STORAGE, STORAGE_BUFFER, UNIFORM};
 use crate::inputs::Reason;
 use crate::say;
 use ash::vk;
@@ -151,30 +151,52 @@ impl Network for Lite {
         cmd.copy_buffer(&self.upload, &self.weights);
     }
 
-    fn run(&mut self, cmd: &Commands, images: &Images, shot: &Shot) -> &'static str {
-        let slot = self.slot;
-        self.slot = (slot + 1) % SLOTS;
-        self.settings.write(part(slot, METER), bytes(&shot.meter));
-        self.settings.write(part(slot, PREPASS), bytes(&shot.settings));
-        self.settings.write(part(slot, POSTPASS), bytes(&shot.settings));
-
-        let first = if shot.measure { METER } else { PREPASS };
-        self.fill_in(slot, first..STEPS.len(), images, shot);
-        for (step, pass) in self.passes.iter().enumerate().skip(first) {
-            if step != first {
-                cmd.wait(Use::WRITE, Use::SHADER);
-            }
-            let (x, y) = if step == METER { (shot.render.0.div_ceil(64), shot.render.1.div_ceil(64)) } else { STEPS[step].groups };
+    fn run(&mut self, cmd: &Commands, _: &mut Timer, images: &Images, shot: &Shot) -> Reason {
+        let (slot, scratch) = (self.slot, self.scratch.whole());
+        self.start(cmd, images, shot, scratch);
+        self.fill_in(slot, PREPASS + 1..POSTPASS, images, shot, scratch);
+        for (step, pass) in self.passes.iter().enumerate().take(POSTPASS).skip(PREPASS + 1) {
+            cmd.wait(Use::WRITE, Use::SHADER);
+            let (x, y) = STEPS[step].groups;
             cmd.dispatch(pass, &[self.set(slot, step)], &[], x, y);
         }
         cmd.wait(Use::WRITE, Use::SHADER);
-        let (x, y) = STEPS[POSTPASS].groups;
-        cmd.dispatch(&self.finish, &[self.set(slot, POSTPASS)], &[], x, y);
-        "ok_fsr412_lite_gpu"
+        self.finish_in(cmd, slot, images, shot, scratch);
+        "ok_fsr412_lite_gpu".into()
     }
 }
 
 impl Lite {
+    /// The first pass, up to where the network starts.
+    pub fn start(&mut self, cmd: &Commands, images: &Images, shot: &Shot, scratch: vk::DescriptorBufferInfo) {
+        let slot = self.slot;
+        self.slot = (slot + 1) % SLOTS;
+        self.settings.write(part(slot, METER), bytes(&shot.meter));
+        self.settings.write(part(slot, PREPASS), bytes(&shot.settings));
+        let first = if shot.measure { METER } else { PREPASS };
+        self.fill_in(slot, first..PREPASS + 1, images, shot, scratch);
+        if shot.measure {
+            cmd.dispatch(&self.passes[METER], &[self.set(slot, METER)], &[], shot.render.0.div_ceil(64), shot.render.1.div_ceil(64));
+            cmd.wait(Use::WRITE, Use::SHADER);
+        }
+        let (x, y) = STEPS[PREPASS].groups;
+        cmd.dispatch(&self.passes[PREPASS], &[self.set(slot, PREPASS)], &[], x, y);
+    }
+
+    /// The last pass, once the network has run. Only for a frame before the one `start` does next,
+    /// so that both can use the same slot.
+    pub fn finish(&mut self, cmd: &Commands, images: &Images, shot: &Shot, scratch: vk::DescriptorBufferInfo) { self.finish_in(cmd, self.slot, images, shot, scratch) }
+
+    fn finish_in(&mut self, cmd: &Commands, slot: usize, images: &Images, shot: &Shot, scratch: vk::DescriptorBufferInfo) {
+        self.settings.write(part(slot, POSTPASS), bytes(&shot.settings));
+        self.fill_in(slot, POSTPASS..STEPS.len(), images, shot, scratch);
+        let (x, y) = STEPS[POSTPASS].groups;
+        let set = self.set(slot, POSTPASS);
+        cmd.dispatch(&self.passes[POSTPASS], &[set], &[], x, y);
+        cmd.wait(Use::WRITE, Use::SHADER);
+        cmd.dispatch(&self.finish, &[set], &[], x, y);
+    }
+
     fn build(gpu: &Arc<Gpu>, weights: &[u8], sampler: Sampler, passes: Vec<Pass>, finish: Pass) -> Option<Self> {
         type U = vk::BufferUsageFlags;
         let storage = U::STORAGE_BUFFER | U::TRANSFER_DST;
@@ -197,17 +219,17 @@ impl Lite {
 
     fn set(&self, slot: usize, step: usize) -> vk::DescriptorSet { self.sets[slot * STEPS.len() + step] }
 
-    fn fill_in(&self, slot: usize, steps: std::ops::Range<usize>, images: &Images, shot: &Shot) {
+    fn fill_in(&self, slot: usize, steps: std::ops::Range<usize>, images: &Images, shot: &Shot, scratch: vk::DescriptorBufferInfo) {
         let writes = steps.flat_map(|step| STEPS[step].bindings.iter().map(move |b| (step, b))).filter_map(|(step, (number, what))| {
             let settings = |size: usize| Bind::Uniform(self.settings.part(part(slot, step) as u64, size as u64));
             let what = match what {
                 Sampler => return None,
-                Scratch => Bind::Buffer(self.scratch.whole()),
+                Scratch => Bind::Buffer(scratch),
                 Weights => Bind::Buffer(self.weights.whole()),
                 Sizes => settings(size_of_val(&LAYER_SIZES)),
                 Settings => settings(size_of_val(&shot.settings)),
                 Meter => settings(size_of_val(&shot.meter)),
-                Color => Bind::Sampled(shot.color),
+                Color => Bind::Sampled(shot.color.view),
                 Depth => Bind::Sampled(shot.depth),
                 Motion => Bind::Sampled(shot.motion),
                 ReadHistory => Bind::SampledGeneral(images.history.view()),
