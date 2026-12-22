@@ -101,7 +101,7 @@ impl LiteNpu {
     /// The link to the NPU, once it's ready.
     fn link(&mut self, cmd: &Commands) -> Result<(), Reason> {
         match self.npu.status() {
-            Status::Starting => Err("ok_fsr412_lite_gpu_while_npu_starts".into()),
+            Status::Starting => Err("npu_starting".into()),
             Status::Failed(why) => Err(why),
             Status::Ready(_) if self.link.is_some() => Ok(()),
             Status::Ready(file) => {

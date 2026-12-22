@@ -38,6 +38,9 @@ impl Library {
 /// round until nothing new will load.
 fn load_host(folder: &Path) {
     let mut left: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains(".so")).collect();
+    // What the container has as well is better loaded once than twice. The way to the NPU itself
+    // has to be this copy, since that's the one Qualcomm's libraries will find.
+    left.retain(|path| path.file_name().is_none_or(|name| name.to_string_lossy().starts_with("libcdsprpc") || Library::open(Path::new(name), true).is_err()));
     loop {
         let before = left.len();
         let mut errors = Vec::new();
@@ -123,7 +126,8 @@ pub enum Pace {
 }
 
 impl Pace {
-    /// The settings for it, in the order QNN has them.
+    /// The settings for it. The newest are last: the Hexagon v73 in the Snapdragon 8 Gen 2 doesn't
+    /// know the last one.
     fn settings(self, id: u32) -> [PowerSetting; 5] {
         // The voltages for the clocks and the memory bus, then for the part that does the maths:
         // the least, the usual and the most.
@@ -143,8 +147,8 @@ impl Pace {
             PowerSetting { option: 1, values: [id, 1, adjust, mode, 1, sleep_us, 1, awake, 1, a, b, c, 1, a, b, c] },
             one(2, sleep_us),
             one(3, poll_us),
-            PowerSetting { option: 5, values: [0, x, y, z, u32::from(save), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
             one(4, idle_us),
+            PowerSetting { option: 5, values: [0, x, y, z, u32::from(save), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
         ]
     }
 }
@@ -153,6 +157,8 @@ struct Power {
     functions: &'static Infrastructure,
     id: u32,
     now: Option<Pace>,
+    /// How many of the settings this NPU knows.
+    known: usize,
 }
 
 pub struct Runtime {
@@ -204,8 +210,14 @@ impl Runtime {
         };
         let system = library("libQnnSystem.so", false)?;
         let main = library("libQnnHtp.so", false)?;
-        // only for building the network the first time, and it's found by itself if this fails
+        // These two are loaded by the main one, which may not know to look here. The first is for
+        // building the network, and the second is the way to this model's NPU.
         let _ = library("libQnnHtpPrepare.so", true);
+        for name in std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()) {
+            if name.starts_with("libQnnHtpV") && name.ends_with("Stub.so") {
+                let _ = library(&name, true);
+            }
+        }
         unsafe {
             let system: &SystemProvider = provider(system, c"QnnSystemInterface_getProviders", |p: &SystemProvider| p.version[0] == 1)?;
             let main: &Provider = provider(main, c"QnnInterface_getProviders", |p: &Provider| p.version[0] == 2)?;
@@ -233,7 +245,7 @@ impl Runtime {
         let found = (self.functions.infrastructure?)(&mut functions) == OK;
         let functions: &'static Infrastructure = functions.as_ref().filter(|f| found && f.kind == 0)?;
         let mut id = 0;
-        ((functions.create_power?)(0, 0, &mut id) == OK).then_some(Power { functions, id, now: None })
+        ((functions.create_power?)(0, 0, &mut id) == OK).then_some(Power { functions, id, now: None, known: 5 })
     }
 
     pub fn set_pace(&mut self, pace: Pace) {
@@ -241,11 +253,11 @@ impl Runtime {
         let Some(set) = power.functions.set_power else { return };
         let settings = pace.settings(power.id);
         // an NPU or a runtime that doesn't know the last ones may still take the others
-        for count in [5, 4, 3] {
+        for count in (3..=power.known).rev() {
             let mut list: Vec<_> = settings[..count].iter().map(std::ptr::from_ref).collect();
             list.push(std::ptr::null());
             if unsafe { set(power.id, list.as_ptr()) } == OK {
-                power.now = Some(pace);
+                (power.now, power.known) = (Some(pace), count);
                 return;
             }
         }
