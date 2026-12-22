@@ -1,6 +1,5 @@
 #version 450
-// Winlator Ludashi Native GPU FSR 3.1 Pass 3: Official AMD RCAS Sharpening
-// Runs at full native output resolution (ow x oh) in perceptual mu-law space so HDR games
+// FSR 3.1, last pass: AMD's RCAS sharpening. Runs at the output size (ow x oh), in mu-law space so HDR games
 // sharpen cleanly without ringing or haloing around bright highlights.
 layout(local_size_x = 8, local_size_y = 8) in;
 

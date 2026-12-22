@@ -2,7 +2,7 @@
 // Qualcomm Snapdragon Game Super Resolution 2 (SGSR 2) — 3-Pass Compute: Pass 1 (Convert)
 // Based directly on official quic/snapdragon-gsr sgsr/v2/include/glsl_3_pass_cs/sgsr2_convert.comp
 // (Copyright (c) 2024, Qualcomm Innovation Center, Inc. SPDX-License-Identifier: BSD-3-Clause)
-// Adapted for Winlator Vulkan 1.3 PC-game DLSS/FSR inputs (full-screen MVs, reverse-Z, reactive mask, exposure, subrects).
+// Changed to take what PC games give DLSS and FSR (full-screen motion vectors, reversed depth, a reactive mask, exposure, parts of images).
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(std140, set = 0, binding = 0) uniform Params {

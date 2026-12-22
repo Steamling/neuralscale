@@ -1,74 +1,101 @@
 # NeuralScale for Steamling
 
-The in-game upscaler from
-[Winlator-NeuralScale](https://github.com/michaelisomer-cyber/Winlator-NeuralScale), ported from
-Android to Steamling (Arch Linux ARM on Snapdragon handhelds).
+Makes Windows games run faster on Snapdragon handhelds: the game draws a smaller picture, and
+NeuralScale turns it into a big, sharp one. It works in games that support NVIDIA DLSS.
 
-On Steamling, you use it from Governor's NeuralScale tab. See the
-[Governor guide](https://github.com/Steamling/steamling/blob/main/docs/governor.md#neuralscale).
+On Steamling you switch it on in Governor, in the NeuralScale tab. The
+[Governor guide](https://github.com/Steamling/steamling/blob/main/docs/governor.md#neuralscale)
+shows how. Everything below is for people who want to build it or work on it.
 
 ## How it works
 
-When a Windows game asks for DLSS, FSR 2/3/4 or XeSS, small stand-in DLLs catch the request and
-pass the game's frame, depth and motion vectors to a Vulkan layer. The layer runs one of these
-upscalers on the handheld's GPU:
+PC games ask NVIDIA's, AMD's or Intel's own library to upscale their picture. NeuralScale takes the
+place of that library:
 
-| Upscaler | What it is |
-|---|---|
-| FSR 4.1.2 Lite | A lighter version of AMD's INT8 machine-learning upscaler, as compute shaders |
-| FSR 4.1.1 Full | AMD's full INT8 machine-learning upscaler, as compute shaders |
-| FSR 3.1 | AMD's FidelityFX Super Resolution 3 |
-| Snapdragon GSR 2 | Qualcomm's Snapdragon Game Super Resolution 2 |
+1. A small DLL answers the game, and passes on each frame with its depth and motion.
+2. A Vulkan layer picks that up and runs one of the upscalers below on the handheld's GPU.
+
+| Upscaler | What it is | Name in the settings |
+|---|---|---|
+| FSR 3.1 | Follows AMD's FSR 3.1, without machine learning. Fast, and works everywhere | `fsr3` |
+| SGSR 2 | Qualcomm's own, made for Snapdragon | `sgsr2` |
+| FSR 4.1 Lite | AMD's machine-learning upscaler with a smaller network. Looks better, costs more | `fsr4_1_lite_gpu` |
+| FSR 4.1 Full | The same with the full network. Looks best, costs most | `fsr4_1_full_gpu` |
+| FSR 4.1 Lite, NPU | FSR 4.1 Lite with its network on the NPU, so the GPU has more time for the game | `fsr4_1_lite_npu` |
+
+Both FSR 4.1 networks make a 1080p picture, which is then scaled to the screen. If one of them can't
+handle a game, FSR 3.1 takes over.
 
 > [!NOTE]
-> On Hexagon v79 and v81 NPUs (Snapdragon 8 Elite and newer), upstream can also run FSR 4 on the
-> NPU. That code is kept and builds on Linux, but stays off unless you supply Qualcomm's QNN runtime
-> yourself, and hasn't been tested on any Steamling device.
+> The NPU needs Qualcomm's AI runtime (QNN). Its license doesn't let us include it, so you have to
+> add it yourself, and it hasn't been tried on many devices yet.
 
-## Contents
+## What's in here
 
 | Folder | What it is | License |
 |---|---|---|
-| `layer/` | The Vulkan layer, in C | GPL-3.0-or-later |
-| `bridges/` | The stand-in Windows DLLs (`nvngx.dll`, `nvapi64.dll`, `amd_fidelityfx_*.dll`, `libxess.dll`, FSR 2/3) | GPL-3.0-or-later |
-| `assets/` | SPIR-V shaders and INT8 weights | FSR: MIT (AMD). SGSR 2: BSD-3-Clause (Qualcomm) |
-
-Qualcomm's QNN runtime and Hexagon skel libraries aren't included. They're Qualcomm's binaries,
-under Qualcomm's terms.
-
-`layer/README.md` is upstream's own notes for the Android build, kept unchanged.
+| `layer/` | The Vulkan layer, in Rust, and the FSR 3.1 and SGSR 2 shaders | GPL-3.0-or-later. SGSR 2: BSD-3-Clause (Qualcomm) |
+| `bridges/` | The DLL that games load, in Rust. One file does DLSS, FSR 2, 3 and 4, and XeSS | GPL-3.0-or-later |
+| `proto/` | What the DLL and the layer say to each other | GPL-3.0-or-later |
+| `assets/` | The compiled shaders, and the FSR 4.1 networks | FSR: MIT (AMD). SGSR 2: BSD-3-Clause (Qualcomm) |
+| `tests/` | Test games, and stand-ins for a Vulkan driver and an NPU | GPL-3.0-or-later |
 
 ## Building
 
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-cmake --install build --prefix /usr
-```
-
-| Option | Default | What it does |
-|---|---|---|
-| `NEURALSCALE_QNN` | On (aarch64), always off on x86-64 | Builds the NPU code. An x86 process can't talk to the DSP. |
-| `NEURALSCALE_BRIDGES` | Off | Also builds the Windows DLLs. Needs `x86_64-w64-mingw32-gcc`, or another MinGW compiler in `NEURALSCALE_MINGW_CC` (such as llvm-mingw's `x86_64-w64-mingw32-clang`). |
-
-## Updating from upstream
-
-The `upstream` branch holds upstream's files, untouched. `main` is that plus Steamling's changes.
+You need Rust. The DLL also needs [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) or MinGW.
 
 ```sh
-git clone https://github.com/michaelisomer-cyber/Winlator-NeuralScale /tmp/ns
-scripts/import-upstream.sh /tmp/ns
-git merge upstream
+rustup target add x86_64-pc-windows-gnu
+NEURALSCALE_DLL_TARGET=x86_64-pc-windows-gnu scripts/build.sh out
 ```
 
-The script commits upstream's `layer/`, `bridges/` and `assets/` to `upstream` (without the
-Qualcomm skels), so the merge brings in only what upstream changed. A conflict means upstream
-changed a line Steamling changed too.
+That puts everything in `out/`, in the folders it's installed to. `scripts/build.sh` on its own
+lists what else it can do, such as building for another kind of computer.
+
+After changing a `.comp` shader, compile it into `assets/`:
+
+```sh
+glslangValidator -V --target-env vulkan1.1 -o assets/fsr3_rcas.spv layer/shaders/fsr3_rcas.comp
+```
+
+## Settings
+
+Set these in the environment of the game. On Steamling, Governor does it for you.
+
+| Setting | What it does |
+|---|---|
+| `VK_INSTANCE_LAYERS=VK_LAYER_STEAMLING_neuralscale` | Loads the layer |
+| `NEURALSCALE` | The upscaler, by its name in the table above. `auto` is FSR 3.1 |
+| `NEURALSCALE_SHARPNESS` | 0 to 100 |
+| `NEURALSCALE_DIR` | Where the shaders are, if not in `/usr/share/neuralscale` |
+| `NEURALSCALE_COLOR` | `srgb` or `pq`, for games whose colors come out wrong |
+| `NEURALSCALE_AUTO_EXPOSURE=1` | Measures the brightness itself, for games that come out too dark or too bright |
+| `NEURALSCALE_NO_DISPLAY_MV=1` | For games that smear or ghost when things move |
+| `NEURALSCALE_VRAM_MB` | How much video memory the game gets to see |
+| `NEURALSCALE_RDR2=1` | Lets Red Dead Redemption 2 offer DLSS without an NVIDIA card |
+| `NEURALSCALE_POWER` | `turbo` or `burst`: keeps the NPU fast instead of saving power |
+| `NEURALSCALE_CTRL_FILE` | A file to change `backend`, `sharpness` and `enabled` while the game runs |
+| `NEURALSCALE_STATUS_FILE` | A file to write what's going on to |
+| `NEURALSCALE_LOG` | How much to say: `0` errors, `1` warnings, `2` everything |
+
+## Tests
+
+```sh
+cargo test                                         # the parts that need no GPU
+tests/compare.sh OLD.so NEW.so                     # do two builds make the same pictures?
+tests/npu/run.sh NEW.so                            # FSR 4.1 Lite, on a stand-in for the NPU
+tests/dll/run.sh neuralscale_bridge.dll vulkan.dll # games with each version of FSR, XeSS and DLSS
+```
+
+They don't need a real GPU: Mesa's software driver works too. Each script starts with what it needs.
 
 ## Credits
 
-All of the upscaling work is by michaelisomer-cyber (omer), who allowed it to be reused with
-credit. The FSR shaders and weights come from AMD's FidelityFX SDK, and SGSR 2 from Qualcomm's
-Snapdragon Game Studios. This fork only changes what it takes to build and run on desktop Linux.
+NeuralScale started as
+[Winlator-NeuralScale](https://github.com/michaelisomer-cyber/Winlator-NeuralScale) by
+michaelisomer-cyber (omer), who allowed it to be reused with credit. The shaders, the networks and
+the way they're put to use come from there. The layer and the DLL have since been written again in
+Rust, for Linux.
 
-It started from upstream commit `fbd2a01a044bbab3d866f79d72311931bd11d2fd`.
+The FSR shaders and networks are from AMD's FidelityFX SDK, and SGSR 2 is from Qualcomm's Snapdragon
+Game Studios.

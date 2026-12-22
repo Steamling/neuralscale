@@ -1,6 +1,5 @@
 #version 450
-// Winlator Ludashi Native GPU FSR 3.1 Pass 2: Temporal Super-Resolution Accumulation
-// Runs at full native output resolution (ow x oh) on Adreno GPU (0 NPU watts, 0 extra latency).
+// FSR 3.1, second pass: adds this frame to the ones before. Runs at the output size (ow x oh).
 // Combines jitter-aware Lanczos-2 reconstruction over 100% native rw x rh color,
 // 5-tap Catmull-Rom bicubic history reprojection, YCoCg variance-guided AABB clipping
 // (Salvi/AMD FSR 3.1), and motion/disocclusion-aware adaptive temporal accumulation.

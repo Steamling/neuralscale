@@ -1,6 +1,5 @@
 #version 450
-// Winlator Ludashi Native GPU FSR 3.1 Pass 1: Prepare & Dilate Motion Vectors
-// Runs at native render resolution (rw x rh) on Adreno GPU.
+// FSR 3.1, first pass: gets the motion vectors ready. Runs at the render size (rw x rh).
 // Performs 3x3 closest-depth MV dilation, exact NGX/FFX MV scaling, MVJittered cancellation,
 // and computes depth/velocity discontinuity reactivity to eliminate character ghost trails.
 layout(local_size_x = 8, local_size_y = 8) in;
