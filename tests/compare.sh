@@ -4,8 +4,8 @@
 #
 #   compare.sh OLD.so NEW.so [BACKEND...]
 #
-# Only the log messages may differ, and the order things are destroyed in.
-# Needs a Vulkan driver (Mesa's lavapipe will do: VK_DRIVER_FILES=.../lvp_icd.json) and gcc. With
+# Only the log messages may differ, and the order of calls where it can't matter (settle.py).
+# Needs a Vulkan driver (Mesa's lavapipe will do: VK_DRIVER_FILES=.../lvp_icd.json), gcc and Python. With
 # KEEP=1 the recordings stay in the folder it prints. OLD's results are kept in $CACHE, if set.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -20,16 +20,12 @@ for b in old new; do
   manifest VK_LAYER_WINLATOR_fsr4_npu "${!b}" > "${w}/${b}/layer.json"
   manifest VK_LAYER_TEST_record "${w}/librecord.so" > "${w}/${b}/record.json"
 done
-# Each run of destroy calls is sorted.
-settle() {
-  awk '/^(vkDestroy|vkFree|UnmapMemory)/ { print | "sort"; next } { close("sort"); print; fflush() }' "$1" > "$1.sorted" && mv "$1.sorted" "$1"
-}
 run() {  # $1 old|new, $2 backend, $3 scenario, $4 frames, rest: VAR=value
   local o="$1" b="$2" s="$3" n="$4"; shift 4
   env "$@" VK_LAYER_PATH="${w}/${o}" VK_INSTANCE_LAYERS=VK_LAYER_WINLATOR_fsr4_npu:VK_LAYER_TEST_record \
     WINLATOR_FSR4_BACKEND="${b}" WINLATOR_FSR4_STATUS_FILE="${w}/${o}/status" RECORD_FILE="${w}/${o}/calls" NEURALSCALE_LOG=3 \
     timeout 900 "${w}/replay" "${s}" "${n}" > "${w}/${o}/pictures" 2> "${w}/${o}/log" || echo "exit $?" >> "${w}/${o}/pictures"
-  settle "${w}/${o}/calls"
+  python3 "${here}/settle.py" "${w}/${o}/calls"
   # the clock and the measured GPU time may differ, and so may how far the count got when the
   # status was last written: it's written at most four times a second
   sed -i -E 's/(ts_ms|gpu_us|htp_us|dispatches)=[0-9]+/\1=/g' "${w}/${o}/status" 2>/dev/null
@@ -41,11 +37,12 @@ check() {
   if [ -n "${CACHE:-}" ] && [ -d "${c}" ]; then cp "${c}"/* "${w}/old/"; else
     run old "$@"; [ -n "${CACHE:-}" ] && { mkdir -p "${c}"; cp "${w}"/old/{calls,pictures,status,log} "${c}/" 2>/dev/null; }; fi
   run new "$@"
-  for f in calls pictures status; do
-    if ! cmp -s "${w}/old/${f}" "${w}/new/${f}"; then
-      echo "DIFFERENT ${name}: ${f}"; diff "${w}/old/${f}" "${w}/new/${f}" | head -"${LINES_SHOWN:-6}" | cut -c1-240; bad=$((bad + 1)); return
-    fi
-  done
+  local wrong=()
+  for f in calls pictures status; do cmp -s "${w}/old/${f}" "${w}/new/${f}" || wrong+=("${f}"); done
+  if [ ${#wrong[@]} -gt 0 ]; then
+    echo "DIFFERENT ${name}: ${wrong[*]}"; bad=$((bad + 1))
+    for f in "${wrong[@]}"; do diff "${w}/old/${f}" "${w}/new/${f}" | head -"${LINES_SHOWN:-6}" | cut -c1-240; done; return
+  fi
   good=$((good + 1)); echo "same  ${name}: $(wc -l < "${w}/new/calls") calls, $(grep -c '^frame' "${w}/new/pictures") pictures, $(sed -n 's/^backend_tag=//p' "${w}/new/status")"
 }
 for b in "${backends[@]}"; do
