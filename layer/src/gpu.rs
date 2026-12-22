@@ -664,7 +664,8 @@ impl Timer {
         };
         if count > 0 && unsafe { cmd.gpu.dev.get_query_pool_results(pool.raw, first, &mut at[..count], vk::QueryResultFlags::TYPE_64) }.is_ok() {
             let us = (at[1].saturating_sub(at[0]).saturating_sub(at[3].saturating_sub(at[2]))) as f64 * f64::from(tick) * 1e-3;
-            if us < 500_000.0 {
+            // more than that, and the handheld was asleep
+            if us < 10_000_000.0 {
                 self.last_us = (us + 0.5) as u32;
             }
         }
