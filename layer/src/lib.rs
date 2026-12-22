@@ -7,3 +7,4 @@ mod gpu;
 mod inputs;
 pub mod log;
 mod proto;
+mod sgsr2;

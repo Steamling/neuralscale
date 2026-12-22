@@ -1,0 +1,287 @@
+//! Snapdragon Game Super Resolution 2, Qualcomm's temporal upscaler, in three compute passes:
+//! convert (dilate the motion vectors, pack the color), activate (find what can't be trusted
+//! from the history) and upscale. FSR's RCAS follows if the user wants it sharper.
+
+use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Pass, Timer, Uniform, Use, Views, STORAGE, TEXTURE, UNIFORM};
+use crate::inputs::{hand_over, Done, Inputs, Job, Params, Samplers, Steady};
+use crate::{proto, say};
+use ash::vk;
+use std::path::Path;
+use std::sync::Arc;
+
+/// The shaders' uniform buffer.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Settings {
+    render: [u32; 2],
+    output: [u32; 2],
+    render_inv: [f32; 2],
+    output_inv: [f32; 2],
+    jitter: [f32; 2],
+    mv_scale: [f32; 2],
+    jitter_cancel: [f32; 2],
+    exposure: f32,
+    /// Half the width of the view at distance 1.
+    half_width: f32,
+    flags: u32,
+    color_origin: u32,
+    depth_origin: u32,
+    motion_origin: u32,
+    reactive_origin: u32,
+    sharpness: f32,
+    pad: [f32; 2],
+}
+
+const _: () = assert!(size_of::<Settings>() == 96);
+
+/// The images that go with one render size.
+struct Small {
+    packed: Image,
+    motion: Image,
+    trust: Image,
+    luma: [Image; 2],
+}
+
+/// The images that go with one output size.
+struct Large {
+    history: [Image; 2],
+    scene: Image,
+    sharp: Image,
+}
+
+struct Sharpen {
+    pass: Pass,
+    sets: [vk::DescriptorSet; 2],
+}
+
+pub struct Sgsr2 {
+    timer: Timer,
+    views: Views,
+    small: Option<Small>,
+    large: Option<Large>,
+    empty: Image,
+    settings: [Uniform<Settings>; 2],
+    _pool: DescriptorPool,
+    // even frames use the first of each pair, odd frames the second
+    convert_sets: [vk::DescriptorSet; 2],
+    activate_sets: [vk::DescriptorSet; 2],
+    upscale_sets: [vk::DescriptorSet; 2],
+    convert: Pass,
+    activate: Pass,
+    upscale: Pass,
+    sharpen: Option<Sharpen>,
+    samplers: Samplers,
+    steady: Steady,
+    reset: bool,
+    frames: u64,
+    gpu: Arc<Gpu>,
+}
+
+impl Sgsr2 {
+    pub fn new(gpu: &Arc<Gpu>, assets: &Path) -> Option<Self> {
+        if !assets.join("sgsr2_convert.spv").exists() {
+            return None;
+        }
+        let made = Self::build(gpu, assets);
+        match made {
+            Some(_) => say!(INFO, "SGSR 2 is ready"),
+            None => say!(ERROR, "SGSR 2 couldn't be set up from {}", assets.display()),
+        }
+        made
+    }
+
+    fn build(gpu: &Arc<Gpu>, assets: &Path) -> Option<Self> {
+        let samplers = Samplers::new(gpu)?;
+        let pass = |file: &str, bindings: &[_], push| Pass::new(gpu, &assets.join(file), bindings, push);
+        let convert = pass("sgsr2_convert.spv", &[UNIFORM, TEXTURE, TEXTURE, TEXTURE, TEXTURE, TEXTURE, STORAGE, STORAGE], 0)?;
+        let activate = pass("sgsr2_activate.spv", &[UNIFORM, TEXTURE, TEXTURE, TEXTURE, STORAGE, STORAGE], 0)?;
+        let upscale = pass("sgsr2_upscale.spv", &[UNIFORM, TEXTURE, TEXTURE, TEXTURE, STORAGE, STORAGE, TEXTURE], 0)?;
+        let rcas = pass("fsr3_rcas.spv", &[TEXTURE, STORAGE, TEXTURE], size_of::<Params>());
+
+        let (c, a, u) = (convert.sets.raw, activate.sets.raw, upscale.sets.raw);
+        let mut layouts = vec![c, c, a, a, u, u];
+        layouts.extend(rcas.iter().flat_map(|r| [r.sets.raw; 2]));
+        let (pool, sets) = descriptor_sets(gpu, 8, &[(UNIFORM, 12), (TEXTURE, 36), (STORAGE, 20)], &layouts)?;
+        let settings = [Uniform::new(gpu)?, Uniform::new(gpu)?];
+        let empty = Image::new(gpu, 1, 1, vk::Format::R16G16_SFLOAT, vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST)?;
+        Some(Self {
+            timer: Timer::new(gpu),
+            views: Views::default(),
+            small: None,
+            large: None,
+            empty,
+            settings,
+            _pool: pool,
+            convert_sets: [sets[0], sets[1]],
+            activate_sets: [sets[2], sets[3]],
+            upscale_sets: [sets[4], sets[5]],
+            convert,
+            activate,
+            upscale,
+            sharpen: rcas.map(|pass| Sharpen { pass, sets: [sets[6], sets[7]] }),
+            samplers,
+            steady: Steady::default(),
+            reset: true,
+            frames: 0,
+            gpu: gpu.clone(),
+        })
+    }
+
+    /// Start over on the next frame, as after a scene cut.
+    pub fn reset(&mut self) {
+        self.reset = true;
+        self.steady.forget();
+    }
+
+    /// Makes the images for these sizes, unless they're there already.
+    fn resize(&mut self, render: (u32, u32), output: (u32, u32)) -> Option<()> {
+        let small_fits = self.small.as_ref().is_some_and(|s| (s.packed.w, s.packed.h) == render);
+        let large_fits = self.large.as_ref().is_some_and(|l| (l.scene.w, l.scene.h) == output);
+        if small_fits && large_fits {
+            return Some(());
+        }
+        let _ = unsafe { self.gpu.dev.device_wait_idle() };
+        let gpu = &self.gpu;
+        let (packed, hdr) = (vk::Format::R32_UINT, vk::Format::R16G16B16A16_SFLOAT);
+        type U = vk::ImageUsageFlags;
+        let kept = U::SAMPLED | U::STORAGE | U::TRANSFER_DST;
+        if !small_fits {
+            self.small = None;
+            let make = |format| Image::new(gpu, render.0, render.1, format, kept);
+            self.small = Some(Small { packed: make(packed)?, motion: make(hdr)?, trust: make(hdr)?, luma: [make(packed)?, make(packed)?] });
+        }
+        if !large_fits {
+            self.large = None;
+            let make = |usage| Image::new(gpu, output.0, output.1, hdr, usage);
+            self.large = Some(Large { history: [make(kept)?, make(kept)?], scene: make(kept | U::TRANSFER_SRC)?, sharp: make(U::STORAGE | U::TRANSFER_SRC)? });
+        }
+        self.reset = true;
+
+        let (small, large) = (self.small.as_ref()?, self.large.as_ref()?);
+        let exact = |i: &Image| Bind::Texture(self.samplers.exact.raw, i.view());
+        let smooth = |i: &Image| Bind::Texture(self.samplers.smooth.raw, i.view());
+        let storage = |i: &Image| Bind::Storage(i.view());
+        for now in 0..2 {
+            let before = now ^ 1;
+            let settings = || Bind::Uniform(self.settings[now].info());
+            let (convert, activate, upscale) = (self.convert_sets[now], self.activate_sets[now], self.upscale_sets[now]);
+            bind(gpu, &[(convert, 0, settings()), (convert, 6, storage(&small.packed)), (convert, 7, storage(&small.motion))]);
+            bind(gpu, &[
+                (activate, 0, settings()),
+                (activate, 1, exact(&small.luma[before])),
+                (activate, 2, exact(&small.motion)),
+                (activate, 3, exact(&small.packed)),
+                (activate, 4, storage(&small.trust)),
+                (activate, 5, storage(&small.luma[now])),
+            ]);
+            bind(gpu, &[
+                (upscale, 0, settings()),
+                (upscale, 1, smooth(&large.history[before])),
+                (upscale, 2, smooth(&small.trust)),
+                (upscale, 3, exact(&small.packed)),
+                (upscale, 4, storage(&large.history[now])),
+                (upscale, 5, storage(&large.scene)),
+            ]);
+            if let Some(s) = &self.sharpen {
+                bind(gpu, &[(s.sets[now], 0, exact(&large.scene)), (s.sets[now], 1, storage(&large.sharp))]);
+            }
+        }
+        say!(INFO, "SGSR 2: {}x{} to {}x{}", render.0, render.1, output.0, output.1);
+        Some(())
+    }
+
+    pub fn upscale(&mut self, raw: vk::CommandBuffer, job: &Job) -> Result<Done, &'static str> {
+        let render = job.render_size().ok_or("sgsr2_empty_frame")?;
+        self.resize(render, (job.out_w, job.out_h)).ok_or("sgsr2_alloc_failed")?;
+        let inputs = Inputs::new(&self.gpu, &mut self.views, &self.empty, job).ok_or("sgsr2_view_failed")?;
+        let (Some(small), Some(large)) = (&mut self.small, &mut self.large) else { return Err("sgsr2_alloc_failed") };
+        let cmd = Commands { gpu: &self.gpu, raw };
+
+        let now = (self.frames & 1) as usize;
+        let before = now ^ 1;
+        cmd.clear_if_fresh(&mut self.empty);
+        let reset = std::mem::take(&mut self.reset) || !large.history[before].ready || !small.luma[before].ready || job.frame.flags & proto::FLAG_RESET != 0;
+        cmd.clear_if_fresh(&mut small.luma[before]);
+        cmd.clear_if_fresh(&mut large.history[before]);
+
+        let convert = self.convert_sets[now];
+        let game = |view| Bind::Texture(self.samplers.exact.raw, view);
+        let mut writes = vec![
+            (convert, 1, game(inputs.color)),
+            (convert, 2, game(inputs.depth)),
+            (convert, 3, game(inputs.motion)),
+            (convert, 4, game(inputs.reactive)),
+            (convert, 5, game(inputs.exposure)),
+            (self.upscale_sets[now], 6, game(inputs.exposure)),
+        ];
+        writes.extend(self.sharpen.iter().map(|s| (s.sets[now], 2, game(inputs.exposure))));
+        bind(&self.gpu, &writes);
+        inputs.take(&cmd);
+
+        let sharpness = if job.sharpness.is_finite() { job.sharpness.clamp(0.0, 1.0) } else { 0.0 };
+        let p = self.steady.params(job, &inputs, render, reset, sharpness);
+        let fov = job.frame.camera_fov_y;
+        let fov = if fov.is_finite() && fov > 0.05 && fov < 3.0 { fov } else { 60.0 * std::f32::consts::PI / 180.0 };
+        let inverse = |size: [u32; 2]| size.map(|s| 1.0 / s as f32);
+        self.settings[now].write(Settings {
+            render: p.render,
+            output: p.output,
+            render_inv: inverse(p.render),
+            output_inv: inverse(p.output),
+            jitter: p.jitter,
+            mv_scale: p.mv_scale,
+            jitter_cancel: p.jitter_cancel,
+            exposure: p.exposure,
+            half_width: (fov * 0.5).tan() * (render.0 as f32 / render.1 as f32),
+            flags: p.flags,
+            color_origin: p.color_origin,
+            depth_origin: p.depth_origin,
+            motion_origin: p.motion_origin,
+            reactive_origin: p.reactive_origin,
+            sharpness,
+            pad: [0.0; 2],
+        });
+        let slot = self.timer.begin(&cmd);
+
+        for image in [&mut small.packed, &mut small.motion] {
+            cmd.write_next(image, Use::READ);
+            image.ready = true;
+        }
+        cmd.run(&self.convert, convert, &[], render.0, render.1);
+
+        cmd.change(small.packed.raw(), Use::WRITE, Use::READ);
+        cmd.change(small.motion.raw(), Use::WRITE, Use::READ);
+        for image in [&mut small.trust, &mut small.luma[now]] {
+            cmd.write_next(image, Use::READ);
+            image.ready = true;
+        }
+        cmd.run(&self.activate, self.activate_sets[now], &[], render.0, render.1);
+
+        cmd.change(small.trust.raw(), Use::WRITE, Use::READ);
+        cmd.change(small.luma[now].raw(), Use::WRITE, Use::READ);
+        cmd.write_next(&large.history[now], Use::READ);
+        cmd.write_next(&large.scene, Use::copied_or_read());
+        cmd.run(&self.upscale, self.upscale_sets[now], &[], job.out_w, job.out_h);
+        large.history[now].ready = true;
+        large.scene.ready = true;
+        cmd.change(large.history[now].raw(), Use::WRITE, Use::READ);
+
+        let mut how = "ok_sgsr2_3pass";
+        let mut picture = &large.scene;
+        if let Some(s) = self.sharpen.as_ref().filter(|_| sharpness >= 0.01) {
+            cmd.change(large.scene.raw(), Use::WRITE, Use::READ);
+            cmd.write_next(&large.sharp, Use::COPY_FROM);
+            cmd.run(&s.pass, s.sets[now], bytes(&p), job.out_w, job.out_h);
+            large.sharp.ready = true;
+            // the next frame expects to find it the way a copy leaves it
+            cmd.change(large.scene.raw(), Use::READ, Use::COPY_FROM);
+            picture = &large.sharp;
+            how = "ok_sgsr2_rcas";
+        }
+        hand_over(&cmd, picture, job);
+        inputs.give_back(&cmd);
+        self.timer.end(&cmd, slot);
+        self.frames += 1;
+        Ok(Done { gpu_us: self.timer.last_us, frames: self.frames, how })
+    }
+}

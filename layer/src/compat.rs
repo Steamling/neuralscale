@@ -4,6 +4,7 @@ use crate::fsr3::Fsr3;
 use crate::gpu::Gpu;
 use crate::inputs::{Done, Job, Picture};
 use crate::proto::Frame;
+use crate::sgsr2::Sgsr2;
 use ash::vk;
 use std::ffi::{c_char, c_void, CStr};
 use std::path::Path;
@@ -98,4 +99,5 @@ unsafe fn finish(done: Result<Done, &'static str>, out_us: *mut u32, out_frames:
     2
 }
 
+exports!(Sgsr2, wl_sgsr2_gpu_create, wl_sgsr2_gpu_destroy, wl_sgsr2_gpu_reset, wl_sgsr2_gpu_is_ready, wl_sgsr2_gpu_dispatch);
 exports!(Fsr3, wl_fsr3_gpu_create, wl_fsr3_gpu_destroy, wl_fsr3_gpu_reset, wl_fsr3_gpu_is_ready, wl_fsr3_gpu_dispatch);
