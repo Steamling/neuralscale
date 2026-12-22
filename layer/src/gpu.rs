@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// What FSR 4 needs from the driver.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug)]
 pub struct Has {
     /// 16-bit floats, integer dot products and 2x2 quads in compute shaders.
     pub f16: bool,
@@ -345,6 +345,9 @@ impl Views {
         self.0.push((image, format, aspect, made));
         Some(raw)
     }
+
+    /// The game destroyed an image, and its number may come back for another one.
+    pub fn forget(&mut self, gone: &[vk::Image]) { self.0.retain(|(i, ..)| !gone.contains(i)) }
 }
 
 const SHADER_ANY: vk::AccessFlags = vk::AccessFlags::from_raw(vk::AccessFlags::SHADER_READ.as_raw() | vk::AccessFlags::SHADER_WRITE.as_raw());

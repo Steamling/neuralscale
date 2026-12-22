@@ -5,7 +5,7 @@
 //   replay SCENARIO [FRAMES] [DUMP_PREFIX]
 //
 // The layer is loaded by the Vulkan loader as usual (VK_INSTANCE_LAYERS, VK_LAYER_PATH), and the
-// backend comes from WINLATOR_FSR4_BACKEND, so two builds of the layer can be run on the same
+// backend comes from NEURALSCALE, so two builds of the layer can be run on the same
 // frames and compared. compare.sh does that. With REPLAY_DRY=1 the upscaling frames are recorded
 // but never run on the GPU.
 #include <dlfcn.h>

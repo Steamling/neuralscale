@@ -72,10 +72,12 @@ def main():
         # memory comes and goes with what it's for, whose size is in its name
         if what in ("AllocateMemory", "BindBufferMemory", "BindImageMemory", "MapMemory", "UnmapMemory", "vkFreeMemory", "GetBufferDeviceAddress",
                     # and how big a descriptor pool is
-                    "CreateDescriptorPool", "vkDestroyDescriptorPool"):
+                    "CreateDescriptorPool", "vkDestroyDescriptorPool",
+                    # what a device is created with is for the validation layers to check
+                    "CreateDevice"):
             continue
         made = re.match(r"(?:Create|New)\w+ ([a-z]\d+) ?(.*)", line)
-        if made and what != "CreateDevice":
+        if made:
             handle, rest = made[1], rename(made[2])
             if what == "CreateImage":
                 m = re.search(r"fmt (\d+) (\d+x\d+)x1.* usage (\w+)", rest)
@@ -105,7 +107,7 @@ def main():
         for one in split(line):
             one = rename(one)
             head = one.split(" ")[0]
-            if head.startswith(("Create", "Allocate")) and what != "CreateDevice":
+            if head.startswith(("Create", "Allocate")):
                 apart.setdefault("1 made", []).append(one)
             elif head.startswith("vkDestroy"):
                 apart.setdefault("3 ended", []).append(one)

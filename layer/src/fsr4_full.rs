@@ -60,7 +60,7 @@ pub struct Full {
     gpu: Arc<Gpu>,
 }
 
-fn is_border(pass: usize) -> bool { pass != METER && pass % 2 == 0 }
+fn is_border(pass: usize) -> bool { pass != METER && pass.is_multiple_of(2) }
 
 /// How many groups of a pass cover its layer.
 fn groups(pass: usize) -> (u32, u32) {

@@ -9,6 +9,7 @@
 use crate::gpu::{Commands, Gpu, Image, Rect, Timer, Use, Views};
 use crate::inputs::{hand_over, pre_exposure, Done, Inputs, Job, Reason, Steady};
 use crate::proto;
+use crate::upscaler::Engine;
 use ash::vk;
 use std::path::Path;
 use std::sync::Arc;
@@ -118,10 +119,6 @@ pub trait Network: Sized {
 
     fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason>;
 
-    /// Picks the weights for this frame. True if they aren't the last frame's, so what those made
-    /// of the history is no use to them.
-    fn pick(&mut self, _job: &Job, _render: (u32, u32)) -> Result<bool, Reason> { Ok(false) }
-
     /// Runs once, ahead of the first frame.
     fn prepare(&mut self, _cmd: &Commands) {}
 
@@ -131,7 +128,6 @@ pub trait Network: Sized {
 
 pub struct Fsr4<N> {
     timer: Timer,
-    views: Views,
     images: Images,
     steady: Steady,
     network: N,
@@ -154,13 +150,12 @@ fn writable(format: vk::Format) -> bool {
     )
 }
 
-impl<N: Network> Fsr4<N> {
-    pub fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason> {
+impl<N: Network> Engine for Fsr4<N> {
+    fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason> {
         let network = N::new(gpu, assets)?;
         let images = Images::new(gpu).ok_or_else(|| format!("{}_img_alloc", N::TAG))?;
         Ok(Self {
             timer: Timer::new(gpu),
-            views: Views::default(),
             images,
             steady: Steady::default(),
             network,
@@ -173,26 +168,24 @@ impl<N: Network> Fsr4<N> {
         })
     }
 
-    /// Start over on the next frame, as after a scene cut.
-    pub fn reset(&mut self) {
+    fn reset(&mut self) {
         self.reset = true;
         self.steady.forget();
     }
 
-    pub fn upscale(&mut self, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
+    fn upscale(&mut self, views: &mut Views, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
         let render = (job.frame.render_w, job.frame.render_h);
         if render.0 < N::LEAST.0 || render.1 < N::LEAST.1 || render.0 > OUT_W || render.1 > OUT_H {
             return Err(format!("{}_res_unsupported", N::TAG).into());
         }
-        let switched = self.network.pick(job, render)?;
-        let inputs = Inputs::new(&self.gpu, &mut self.views, job, false);
+        let inputs = Inputs::new(&self.gpu, views, job, false);
         let Some((Inputs { color, depth: Some(depth), motion: Some(motion), .. }, inputs)) = inputs.as_ref().map(|i| (i, i)) else {
             return Err(format!("{}_view_fail", N::TAG).into());
         };
         // Written straight into the game's image when it's the right size, which saves a copy.
         let place = &job.frame.output;
         let direct = (job.out_w, job.out_h) == (OUT_W, OUT_H) && job.output_writable && writable(job.output.format) && (place.x, place.y) == (0, 0);
-        let direct = if direct { self.views.get(&self.gpu, job.output.image, job.output.format, vk::ImageAspectFlags::COLOR) } else { None };
+        let direct = if direct { views.get(&self.gpu, job.output.image, job.output.format, vk::ImageAspectFlags::COLOR) } else { None };
 
         let gpu = self.gpu.clone();
         let cmd = Commands { gpu: &gpu, raw };
@@ -202,7 +195,7 @@ impl<N: Network> Fsr4<N> {
             self.network.prepare(&cmd);
             cmd.wait(Use::CLEAR, Use::SHADER);
         }
-        let reset = std::mem::take(&mut self.reset) | !std::mem::replace(&mut self.started, true) | switched | job.flag(proto::FLAG_RESET);
+        let reset = std::mem::take(&mut self.reset) | !std::mem::replace(&mut self.started, true) | job.flag(proto::FLAG_RESET);
         inputs.take(&cmd);
         let layout = place.layout_or(vk::ImageLayout::GENERAL);
         if direct.is_some() {
@@ -225,7 +218,9 @@ impl<N: Network> Fsr4<N> {
         self.frames += 1;
         Ok(Done { gpu_us: self.timer.last_us, frames: self.frames, how })
     }
+}
 
+impl<N: Network> Fsr4<N> {
     /// Fills in the exposure image with what the game gave. True if the frame has to be measured
     /// instead: that's only for HDR without any exposure of its own, or when it's asked for.
     fn expose(&mut self, cmd: &Commands, job: &Job, reset: bool) -> bool {

@@ -10,25 +10,41 @@
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 old="$(realpath "$1")" new="$(realpath "$2")"; shift 2
-backends=("$@"); [ $# -gt 0 ] || backends=(sgsr2_gpu fsr3_gpu fsr4_1_lite_gpu fsr4_1_full_gpu)
+backends=("$@"); [ $# -gt 0 ] || backends=(sgsr2 fsr3 fsr4_1_lite_gpu fsr4_1_full_gpu)
 w="$(mktemp -d)"; [ "${KEEP:-0}" = 1 ] && echo "recordings: ${w}" || trap 'rm -rf "${w}"' EXIT
-gcc -O2 -w -I"${here}/../layer" -o "${w}/replay" "${here}/replay.c" -lm || exit 1
+gcc -O2 -w -I"${here}/../bridges" -o "${w}/replay" "${here}/replay.c" -lm || exit 1
 gcc -O1 -w -fvisibility=hidden -shared -fPIC -o "${w}/librecord.so" "${here}/record.c" || exit 1
 manifest() { printf '{"file_format_version":"1.2.0","layer":{"name":"%s","type":"GLOBAL","library_path":"%s","api_version":"1.3.0","implementation_version":"1","description":"test"}}\n' "$1" "$2"; }
+declare -A layer
 for b in old new; do
   mkdir "${w}/${b}"
-  manifest VK_LAYER_WINLATOR_fsr4_npu "${!b}" > "${w}/${b}/layer.json"
+  # the C version went by another name
+  layer[$b]=VK_LAYER_STEAMLING_neuralscale; grep -q VK_LAYER_STEAMLING "${!b}" || layer[$b]=VK_LAYER_WINLATOR_fsr4_npu
+  manifest "${layer[$b]}" "${!b}" > "${w}/${b}/layer.json"
   manifest VK_LAYER_TEST_record "${w}/librecord.so" > "${w}/${b}/record.json"
 done
 run() {  # $1 old|new, $2 backend, $3 scenario, $4 frames, rest: VAR=value
   local o="$1" b="$2" s="$3" n="$4"; shift 4
-  env "$@" VK_LAYER_PATH="${w}/${o}" VK_INSTANCE_LAYERS=VK_LAYER_WINLATOR_fsr4_npu:VK_LAYER_TEST_record \
-    WINLATOR_FSR4_BACKEND="${b}" WINLATOR_FSR4_STATUS_FILE="${w}/${o}/status" RECORD_FILE="${w}/${o}/calls" NEURALSCALE_LOG=3 \
+  # and had other names for its settings
+  env WINLATOR_FSR4_BACKEND="${b}" WINLATOR_FSR4_STATUS_FILE="${w}/${o}/status" $(for v in "$@"; do old_name "${v}"; done) \
+    NEURALSCALE="${b}" NEURALSCALE_DIR="${here}/../assets" NEURALSCALE_STATUS_FILE="${w}/${o}/status" NEURALSCALE_LOG=3 "$@" \
+    VK_LAYER_PATH="${w}/${o}" VK_INSTANCE_LAYERS="${layer[$o]}:VK_LAYER_TEST_record" RECORD_FILE="${w}/${o}/calls" \
     timeout 900 "${w}/replay" "${s}" "${n}" > "${w}/${o}/pictures" 2> "${w}/${o}/log" || echo "exit $?" >> "${w}/${o}/pictures"
   python3 "${here}/settle.py" "${w}/${o}/calls"
-  # the clock and the measured GPU time may differ, and so may how far the count got when the
-  # status was last written: it's written at most four times a second
-  sed -i -E 's/(ts_ms|gpu_us|htp_us|dispatches)=[0-9]+/\1=/g' "${w}/${o}/status" 2>/dev/null
+}
+# Only what both versions have, less what can't be the same: the clock and the measured GPU time,
+# and how far the count got when the status was last written, which is four times a second.
+tidy() {
+  sed -i -E '1s/ on .*: hello/: hello/' "$1/pictures"
+  sed -i -n -E 's/_gpu_(perf|qual)$/_gpu/; s/^(backend=(fsr3|sgsr2))_gpu$/\1/; /^(backend|backend_tag|sharpness|enabled|active|npu|api|quality|render|output|reason)=/p' "$1/status" 2>/dev/null
+}
+old_name() {
+  case "$1" in
+    NEURALSCALE_SHARPNESS=*) echo "WINLATOR_FSR4_SHARPNESS=$(awk "BEGIN { print ${1#*=} / 100 }")" ;;
+    NEURALSCALE_COLOR=*) echo "WINLATOR_FSR4_NONLINEAR_COLOR=${1#*=}" ;;
+    NEURALSCALE_AUTO_EXPOSURE=*) echo "WINLATOR_FSR4_FORCE_AUTO_EXPOSURE=${1#*=}" ;;
+    NEURALSCALE_NO_DISPLAY_MV=*) echo "WINLATOR_FSR4_DISABLE_DISPLAY_RES_MV=${1#*=}" ;;
+  esac
 }
 bad=0 good=0
 check() {
@@ -36,7 +52,7 @@ check() {
   local c="${CACHE:-}/$(echo "$*" | tr -c 'A-Za-z0-9_=.\n' _)"
   if [ -n "${CACHE:-}" ] && [ -d "${c}" ]; then cp "${c}"/* "${w}/old/"; else
     run old "$@"; [ -n "${CACHE:-}" ] && { mkdir -p "${c}"; cp "${w}"/old/{calls,pictures,status,log} "${c}/" 2>/dev/null; }; fi
-  run new "$@"
+  run new "$@"; tidy "${w}/old"; tidy "${w}/new"
   local wrong=()
   for f in ${ONLY:-calls pictures status}; do cmp -s "${w}/old/${f}" "${w}/new/${f}" || wrong+=("${f}"); done
   if [ ${#wrong[@]} -gt 0 ]; then
@@ -47,9 +63,9 @@ check() {
 }
 for b in "${backends[@]}"; do
   for s in perf quality displaymv masks resize ultra native; do check "${b}" "${s}" 5; done
-  check "${b}" quality 3 WINLATOR_FSR4_SHARPNESS=0 WINLATOR_FSR4_NONLINEAR_COLOR=pq
-  check "${b}" perf 3 WINLATOR_FSR4_SHARPNESS=1 WINLATOR_FSR4_NONLINEAR_COLOR=srgb WINLATOR_FSR4_FORCE_AUTO_EXPOSURE=1
-  check "${b}" displaymv 3 WINLATOR_FSR4_DISABLE_DISPLAY_RES_MV=1
+  check "${b}" quality 3 NEURALSCALE_SHARPNESS=0 NEURALSCALE_COLOR=pq
+  check "${b}" perf 3 NEURALSCALE_SHARPNESS=100 NEURALSCALE_COLOR=srgb NEURALSCALE_AUTO_EXPOSURE=1
+  check "${b}" displaymv 3 NEURALSCALE_NO_DISPLAY_MV=1
   case "${b}" in
     fsr4*) for s in hd hdquality hddisplaymv qhd; do check "${b}" "${s}" 3; done ;;
   esac

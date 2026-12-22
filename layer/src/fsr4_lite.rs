@@ -162,12 +162,12 @@ impl Network for Lite {
 
         let first = if shot.measure { METER } else { PREPASS };
         self.fill_in(slot, first..STEPS.len(), images, shot);
-        for step in first..STEPS.len() {
+        for (step, pass) in self.passes.iter().enumerate().skip(first) {
             if step != first {
                 cmd.wait(Use::WRITE, Use::SHADER);
             }
             let (x, y) = if step == METER { (shot.render.0.div_ceil(64), shot.render.1.div_ceil(64)) } else { STEPS[step].groups };
-            cmd.dispatch(&self.passes[step], &[self.set(slot, step)], &[], x, y);
+            cmd.dispatch(pass, &[self.set(slot, step)], &[], x, y);
         }
         cmd.wait(Use::WRITE, Use::SHADER);
         let (x, y) = STEPS[POSTPASS].groups;

@@ -7,7 +7,7 @@ description = "NeuralScale's Vulkan layer: runs a game's DLSS, FSR or XeSS reque
 
 [lib]
 name = "neuralscale"
-crate-type = ["staticlib"]
+crate-type = ["cdylib"]
 
 [dependencies]
 ash = { version = "0.38", default-features = false, features = ["std"] }

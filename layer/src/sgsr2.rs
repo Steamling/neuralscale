@@ -4,6 +4,7 @@
 
 use crate::gpu::{bind, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Image, Pass, Timer, Use, Views, STORAGE, TEXTURE, UNIFORM};
 use crate::inputs::{hand_over, Done, Inputs, Job, Params, Reason, Samplers, Steady};
+use crate::upscaler::Engine;
 use crate::{proto, say};
 use ash::vk;
 use std::path::Path;
@@ -56,7 +57,6 @@ struct Sharpen {
 
 pub struct Sgsr2 {
     timer: Timer,
-    views: Views,
     small: Option<Small>,
     large: Option<Large>,
     empty: Image,
@@ -78,18 +78,6 @@ pub struct Sgsr2 {
 }
 
 impl Sgsr2 {
-    pub fn new(gpu: &Arc<Gpu>, assets: &Path) -> Option<Self> {
-        if !assets.join("sgsr2_convert.spv").exists() {
-            return None;
-        }
-        let made = Self::build(gpu, assets);
-        match made {
-            Some(_) => say!(INFO, "SGSR 2 is ready"),
-            None => say!(ERROR, "SGSR 2 couldn't be set up from {}", assets.display()),
-        }
-        made
-    }
-
     fn build(gpu: &Arc<Gpu>, assets: &Path) -> Option<Self> {
         let samplers = Samplers::new(gpu)?;
         let pass = |file: &str, bindings: &[_], push| Pass::new(gpu, &assets.join(file), bindings, push);
@@ -107,7 +95,6 @@ impl Sgsr2 {
         let empty = Image::new(gpu, 1, 1, vk::Format::R16G16_SFLOAT, vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST)?;
         Some(Self {
             timer: Timer::new(gpu),
-            views: Views::default(),
             small: None,
             large: None,
             empty,
@@ -126,12 +113,6 @@ impl Sgsr2 {
             frames: 0,
             gpu: gpu.clone(),
         })
-    }
-
-    /// Start over on the next frame, as after a scene cut.
-    pub fn reset(&mut self) {
-        self.reset = true;
-        self.steady.forget();
     }
 
     /// Makes the images for these sizes, unless they're there already.
@@ -190,11 +171,22 @@ impl Sgsr2 {
         say!(INFO, "SGSR 2: {}x{} to {}x{}", render.0, render.1, output.0, output.1);
         Some(())
     }
+}
 
-    pub fn upscale(&mut self, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
+impl Engine for Sgsr2 {
+    fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason> {
+        Self::build(gpu, assets).ok_or("missing_sgsr2_shaders".into()).inspect(|_| say!(INFO, "SGSR 2 is ready"))
+    }
+
+    fn reset(&mut self) {
+        self.reset = true;
+        self.steady.forget();
+    }
+
+    fn upscale(&mut self, views: &mut Views, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
         let render = job.render_size().ok_or("sgsr2_empty_frame")?;
         self.resize(render, (job.out_w, job.out_h)).ok_or("sgsr2_alloc_failed")?;
-        let inputs = Inputs::new(&self.gpu, &mut self.views, job, true).ok_or("sgsr2_view_failed")?;
+        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("sgsr2_view_failed")?;
         let (Some(small), Some(large)) = (&mut self.small, &mut self.large) else { return Err("sgsr2_alloc_failed".into()) };
         let cmd = Commands { gpu: &self.gpu, raw };
 
