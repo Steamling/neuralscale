@@ -2,7 +2,7 @@
 //! accumulate (blend with the history at the output size) and RCAS (sharpen).
 
 use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Pass, Timer, Use, Views, STORAGE, TEXTURE};
-use crate::inputs::{hand_over, Done, Inputs, Job, Params, Samplers, Steady};
+use crate::inputs::{hand_over, Done, Inputs, Job, Params, Reason, Samplers, Steady};
 use crate::{proto, say};
 use ash::vk;
 use std::path::Path;
@@ -61,7 +61,7 @@ impl Fsr3 {
         let accumulate = pass("fsr3_accumulate.spv", &[TEXTURE, TEXTURE, TEXTURE, TEXTURE, STORAGE, TEXTURE])?;
         let rcas = pass("fsr3_rcas.spv", &[TEXTURE, STORAGE, TEXTURE])?;
 
-        let (p, a, r) = (prepare.sets.raw, accumulate.sets.raw, rcas.sets.raw);
+        let (p, a, r) = (prepare.set(), accumulate.set(), rcas.set());
         let (pool, sets) = descriptor_sets(gpu, 6, &[(TEXTURE, 32), (STORAGE, 12)], &[p, p, a, a, r, r])?;
         let empty = Image::new(gpu, 1, 1, vk::Format::R16G16_SFLOAT, vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST)?;
         Some(Self {
@@ -132,30 +132,32 @@ impl Fsr3 {
         Some(())
     }
 
-    pub fn upscale(&mut self, raw: vk::CommandBuffer, job: &Job) -> Result<Done, &'static str> {
+    pub fn upscale(&mut self, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
         let render = job.render_size().ok_or("fsr3_empty_frame")?;
         self.resize(render, (job.out_w, job.out_h)).ok_or("fsr3_alloc_failed")?;
-        let inputs = Inputs::new(&self.gpu, &mut self.views, &self.empty, job).ok_or("fsr3_view_failed")?;
-        let (Some(small), Some(large)) = (&mut self.small, &mut self.large) else { return Err("fsr3_alloc_failed") };
+        let inputs = Inputs::new(&self.gpu, &mut self.views, job, true).ok_or("fsr3_view_failed")?;
+        let (Some(small), Some(large)) = (&mut self.small, &mut self.large) else { return Err("fsr3_alloc_failed".into()) };
         let cmd = Commands { gpu: &self.gpu, raw };
 
         let now = (self.frames & 1) as usize;
         let before = now ^ 1;
         cmd.clear_if_fresh(&mut self.empty);
-        let reset = std::mem::take(&mut self.reset) || !large.history[before].ready || job.frame.flags & proto::FLAG_RESET != 0;
+        let reset = std::mem::take(&mut self.reset) || !large.history[before].ready || job.flag(proto::FLAG_RESET);
         cmd.clear_if_fresh(&mut large.history[before]);
 
         let (prepare, accumulate, rcas) = (self.prepare_sets[now], self.accumulate_sets[now], self.rcas_sets[now]);
+        let empty = self.empty.view();
         let game = |view| Bind::Texture(self.samplers.exact.raw, view);
+        let maybe = |view: Option<_>| game(view.unwrap_or(empty));
         bind(&self.gpu, &[
             (prepare, 0, game(inputs.color)),
-            (prepare, 1, game(inputs.depth)),
-            (prepare, 2, game(inputs.motion)),
-            (prepare, 5, game(inputs.reactive)),
-            (prepare, 6, game(inputs.exposure)),
+            (prepare, 1, maybe(inputs.depth)),
+            (prepare, 2, maybe(inputs.motion)),
+            (prepare, 5, maybe(inputs.reactive)),
+            (prepare, 6, maybe(inputs.exposure)),
             (accumulate, 0, game(inputs.color)),
-            (accumulate, 5, game(inputs.exposure)),
-            (rcas, 2, game(inputs.exposure)),
+            (accumulate, 5, maybe(inputs.exposure)),
+            (rcas, 2, maybe(inputs.exposure)),
         ]);
         inputs.take(&cmd);
 
@@ -166,7 +168,7 @@ impl Fsr3 {
         } else {
             0.55
         };
-        let params = self.steady.params(job, &inputs, render, reset, sharpness);
+        let params = Params::new(&mut self.steady, job, &inputs, render, reset, sharpness);
         let push = bytes(&params);
         let slot = self.timer.begin(&cmd);
 

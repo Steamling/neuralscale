@@ -8,9 +8,11 @@
 use ash::vk;
 
 pub const FLAG_RESET: u32 = 1 << 0;
+pub const FLAG_HDR: u32 = 1 << 1;
 pub const FLAG_DEPTH_INVERTED: u32 = 1 << 3;
 pub const FLAG_DISPLAY_RES_MV: u32 = 1 << 4;
 pub const FLAG_MV_JITTERED: u32 = 1 << 6;
+pub const FLAG_AUTO_EXPOSURE: u32 = 1 << 7;
 
 /// One of the game's images. Zero means "not given" for every field.
 #[repr(C)]

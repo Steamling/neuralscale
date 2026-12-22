@@ -2,19 +2,35 @@
 //! upscaler that fails halfway through setting up leaves nothing behind.
 
 use ash::vk;
+use std::ffi::CString;
 use std::path::Path;
 use std::sync::Arc;
 
+/// What FSR 4 needs from the driver.
+#[derive(Clone, Copy, Default)]
+pub struct Has {
+    /// 16-bit floats, integer dot products and 2x2 quads in compute shaders.
+    pub f16: bool,
+    pub dot: bool,
+    pub quads: bool,
+    pub i8: bool,
+    /// Bindings that hold any kind of descriptor, and may be left empty.
+    pub mutable: bool,
+    /// Buffers shaders reach by their address.
+    pub address: bool,
+}
+
 pub struct Gpu {
     pub dev: ash::Device,
+    pub has: Has,
     memory: vk::PhysicalDeviceMemoryProperties,
     /// Nanoseconds per timestamp tick, if the queue can take timestamps.
     tick_ns: Option<f32>,
 }
 
 impl Gpu {
-    pub fn new(dev: ash::Device, memory: vk::PhysicalDeviceMemoryProperties, tick_ns: Option<f32>) -> Arc<Self> {
-        Arc::new(Self { dev, memory, tick_ns: tick_ns.filter(|t| *t > 0.0) })
+    pub fn new(dev: ash::Device, has: Has, memory: vk::PhysicalDeviceMemoryProperties, tick_ns: Option<f32>) -> Arc<Self> {
+        Arc::new(Self { dev, has, memory, tick_ns: tick_ns.filter(|t| *t > 0.0) })
     }
 
     /// A memory type with the wanted properties, or any that's allowed.
@@ -27,10 +43,14 @@ impl Gpu {
             .map(|i| i as u32)
     }
 
-    fn allocate(self: &Arc<Self>, need: vk::MemoryRequirements, wanted: vk::MemoryPropertyFlags) -> Option<Memory> {
-        let info = vk::MemoryAllocateInfo::default()
+    fn allocate(self: &Arc<Self>, need: vk::MemoryRequirements, wanted: vk::MemoryPropertyFlags, flags: vk::MemoryAllocateFlags) -> Option<Memory> {
+        let mut flags_info = vk::MemoryAllocateFlagsInfo::default().flags(flags);
+        let mut info = vk::MemoryAllocateInfo::default()
             .allocation_size(need.size)
             .memory_type_index(self.memory_type(need.memory_type_bits, wanted)?);
+        if !flags.is_empty() {
+            info = info.push_next(&mut flags_info);
+        }
         Some(Memory { raw: unsafe { self.dev.allocate_memory(&info, None) }.ok()?, gpu: self.clone() })
     }
 }
@@ -95,7 +115,7 @@ impl Image {
             .usage(usage);
         let image = RawImage { raw: unsafe { gpu.dev.create_image(&info, None) }.ok()?, gpu: gpu.clone() };
         let need = unsafe { gpu.dev.get_image_memory_requirements(image.raw) };
-        let memory = gpu.allocate(need, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+        let memory = gpu.allocate(need, vk::MemoryPropertyFlags::DEVICE_LOCAL, Default::default())?;
         unsafe { gpu.dev.bind_image_memory(image.raw, memory.raw, 0) }.ok()?;
         Some(Self { view: view(gpu, image.raw, format, vk::ImageAspectFlags::COLOR)?, image, _memory: memory, w, h, ready: false })
     }
@@ -104,42 +124,63 @@ impl Image {
     pub fn view(&self) -> vk::ImageView { self.view.raw }
 }
 
-/// A small uniform buffer the CPU writes each frame. It holds one `T`.
-pub struct Uniform<T: Copy> {
+/// A buffer of our own.
+pub struct Buffer {
     buffer: RawBuffer,
     memory: Memory,
-    at: *mut T,
+    /// Where the CPU sees it, if it does.
+    at: *mut u8,
+    pub size: u64,
 }
 
 // The pointer is to GPU memory this struct owns; nothing else has it.
-unsafe impl<T: Copy + Send> Send for Uniform<T> {}
+unsafe impl Send for Buffer {}
 
-impl<T: Copy> Uniform<T> {
-    pub fn new(gpu: &Arc<Gpu>) -> Option<Self> {
-        let info = vk::BufferCreateInfo::default().size(size_of::<T>() as u64).usage(vk::BufferUsageFlags::UNIFORM_BUFFER);
+impl Buffer {
+    fn new(gpu: &Arc<Gpu>, size: u64, usage: vk::BufferUsageFlags, wanted: vk::MemoryPropertyFlags) -> Option<Self> {
+        let info = vk::BufferCreateInfo::default().size(size).usage(usage);
         let buffer = RawBuffer { raw: unsafe { gpu.dev.create_buffer(&info, None) }.ok()?, gpu: gpu.clone() };
         let need = unsafe { gpu.dev.get_buffer_memory_requirements(buffer.raw) };
-        let memory = gpu.allocate(need, vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)?;
-        let at = unsafe {
-            gpu.dev.bind_buffer_memory(buffer.raw, memory.raw, 0).ok()?;
-            gpu.dev.map_memory(memory.raw, 0, info.size, vk::MemoryMapFlags::empty()).ok()?
-        };
-        Some(Self { buffer, memory, at: at.cast() })
+        let by_address = usage.contains(vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS);
+        let memory = gpu.allocate(need, wanted, if by_address { vk::MemoryAllocateFlags::DEVICE_ADDRESS } else { Default::default() })?;
+        unsafe { gpu.dev.bind_buffer_memory(buffer.raw, memory.raw, 0) }.ok()?;
+        Some(Self { buffer, memory, at: std::ptr::null_mut(), size })
     }
 
-    pub fn write(&mut self, value: T) {
-        // Mapped memory is aligned to at least 64 bytes, and `T` fits: the buffer was made for it.
-        unsafe { self.at.write_volatile(value) }
+    /// Only the GPU reaches it.
+    pub fn on_gpu(gpu: &Arc<Gpu>, size: u64, usage: vk::BufferUsageFlags) -> Option<Self> {
+        Self::new(gpu, size, usage, vk::MemoryPropertyFlags::DEVICE_LOCAL)
     }
 
-    pub fn info(&self) -> vk::DescriptorBufferInfo {
-        vk::DescriptorBufferInfo { buffer: self.buffer.raw, offset: 0, range: size_of::<T>() as u64 }
+    /// The CPU can write it at any time.
+    pub fn shared(gpu: &Arc<Gpu>, size: u64, usage: vk::BufferUsageFlags) -> Option<Self> {
+        let mut b = Self::new(gpu, size, usage, vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)?;
+        b.at = unsafe { gpu.dev.map_memory(b.memory.raw, 0, size, vk::MemoryMapFlags::empty()) }.ok()?.cast();
+        Some(b)
+    }
+
+    pub fn raw(&self) -> vk::Buffer { self.buffer.raw }
+
+    pub fn write(&mut self, offset: usize, data: &[u8]) {
+        assert!(!self.at.is_null() && offset + data.len() <= self.size as usize);
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.at.add(offset), data.len()) }
+    }
+
+    /// A part of it, for a descriptor.
+    pub fn part(&self, offset: u64, range: u64) -> vk::DescriptorBufferInfo { vk::DescriptorBufferInfo { buffer: self.raw(), offset, range } }
+    pub fn whole(&self) -> vk::DescriptorBufferInfo { self.part(0, vk::WHOLE_SIZE) }
+
+    /// Its address on the GPU. It has to be made with SHADER_DEVICE_ADDRESS.
+    pub fn address(&self) -> u64 {
+        unsafe { self.buffer.gpu.dev.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(self.raw())) }
     }
 }
 
-impl<T: Copy> Drop for Uniform<T> {
+impl Drop for Buffer {
     fn drop(&mut self) {
-        unsafe { self.memory.gpu.dev.unmap_memory(self.memory.raw) }
+        if !self.at.is_null() {
+            unsafe { self.memory.gpu.dev.unmap_memory(self.memory.raw) }
+        }
     }
 }
 
@@ -154,45 +195,80 @@ pub fn sampler(gpu: &Arc<Gpu>, filter: vk::Filter) -> Option<Sampler> {
     Some(Sampler { raw: unsafe { gpu.dev.create_sampler(&info, None) }.ok()?, gpu: gpu.clone() })
 }
 
-fn shader(gpu: &Arc<Gpu>, file: &Path) -> Option<Shader> {
-    let code = ash::util::read_spv(&mut std::fs::File::open(file).ok()?).ok()?;
-    let info = vk::ShaderModuleCreateInfo::default().code(&code);
-    Some(Shader { raw: unsafe { gpu.dev.create_shader_module(&info, None) }.ok()?, gpu: gpu.clone() })
+pub const UNIFORM: vk::DescriptorType = vk::DescriptorType::UNIFORM_BUFFER;
+pub const STORAGE_BUFFER: vk::DescriptorType = vk::DescriptorType::STORAGE_BUFFER;
+pub const SAMPLER: vk::DescriptorType = vk::DescriptorType::SAMPLER;
+/// A texture together with its sampler.
+pub const TEXTURE: vk::DescriptorType = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
+/// A texture whose sampler is a binding of its own.
+pub const SAMPLED: vk::DescriptorType = vk::DescriptorType::SAMPLED_IMAGE;
+pub const STORAGE: vk::DescriptorType = vk::DescriptorType::STORAGE_IMAGE;
+
+/// A binding a compute shader has.
+pub fn binding(number: u32, kind: vk::DescriptorType) -> vk::DescriptorSetLayoutBinding<'static> {
+    vk::DescriptorSetLayoutBinding::default().binding(number).descriptor_type(kind).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE)
 }
 
-pub const UNIFORM: vk::DescriptorType = vk::DescriptorType::UNIFORM_BUFFER;
-pub const TEXTURE: vk::DescriptorType = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
-pub const STORAGE: vk::DescriptorType = vk::DescriptorType::STORAGE_IMAGE;
+/// The descriptor sets and push constants one or more shaders take.
+pub struct Layout {
+    raw: PipelineLayout,
+    pub sets: Vec<SetLayout>,
+}
+
+impl Layout {
+    /// `push` is the size of the push constants, or 0.
+    pub fn new(gpu: &Arc<Gpu>, sets: &[vk::DescriptorSetLayoutCreateInfo], push: usize) -> Option<Arc<Self>> {
+        let set = |info: &vk::DescriptorSetLayoutCreateInfo| Some(SetLayout { raw: unsafe { gpu.dev.create_descriptor_set_layout(info, None) }.ok()?, gpu: gpu.clone() });
+        let sets = sets.iter().map(set).collect::<Option<Vec<_>>>()?;
+        let raw: Vec<_> = sets.iter().map(|s| s.raw).collect();
+        let ranges = [vk::PushConstantRange { stage_flags: vk::ShaderStageFlags::COMPUTE, offset: 0, size: push as u32 }];
+        let info = vk::PipelineLayoutCreateInfo::default().set_layouts(&raw).push_constant_ranges(&ranges[..usize::from(push > 0)]);
+        let raw = PipelineLayout { raw: unsafe { gpu.dev.create_pipeline_layout(&info, None) }.ok()?, gpu: gpu.clone() };
+        Some(Arc::new(Self { raw, sets }))
+    }
+}
+
+/// The name of a shader's entry point, which SPIR-V keeps in an OpEntryPoint instruction.
+fn entry_point(code: &[u32]) -> Option<CString> {
+    let mut at = 5;
+    loop {
+        let word = *code.get(at)?;
+        let (length, op) = ((word >> 16) as usize, word & 0xffff);
+        if op == 15 {
+            let name: Vec<u8> = code.get(at + 3..at + length)?.iter().flat_map(|w| w.to_le_bytes()).take_while(|b| *b != 0).collect();
+            return CString::new(name).ok();
+        }
+        at += length.max(1);
+    }
+}
 
 /// One compute shader and what it takes to run it.
 pub struct Pass {
     pipeline: Pipeline,
-    layout: PipelineLayout,
-    pub sets: SetLayout,
+    pub layout: Arc<Layout>,
 }
 
 impl Pass {
-    /// `bindings` are the shader's bindings 0, 1, 2 and so on; `push` is the size of its push
-    /// constants, or 0.
-    pub fn new(gpu: &Arc<Gpu>, file: &Path, bindings: &[vk::DescriptorType], push: usize) -> Option<Self> {
-        let shader = shader(gpu, file)?;
-        let bindings: Vec<_> = (0..)
-            .zip(bindings)
-            .map(|(i, t)| vk::DescriptorSetLayoutBinding::default().binding(i).descriptor_type(*t).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE))
-            .collect();
-        let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
-        let sets = SetLayout { raw: unsafe { gpu.dev.create_descriptor_set_layout(&info, None) }.ok()?, gpu: gpu.clone() };
-
-        let ranges = [vk::PushConstantRange { stage_flags: vk::ShaderStageFlags::COMPUTE, offset: 0, size: push as u32 }];
-        let layouts = [sets.raw];
-        let info = vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts).push_constant_ranges(&ranges[..usize::from(push > 0)]);
-        let layout = PipelineLayout { raw: unsafe { gpu.dev.create_pipeline_layout(&info, None) }.ok()?, gpu: gpu.clone() };
-
-        let stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(shader.raw).name(c"main");
-        let info = vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout.raw);
+    pub fn with(gpu: &Arc<Gpu>, file: &Path, layout: &Arc<Layout>) -> Option<Self> {
+        let code = ash::util::read_spv(&mut std::fs::File::open(file).ok()?).ok()?;
+        let name = entry_point(&code)?;
+        let info = vk::ShaderModuleCreateInfo::default().code(&code);
+        let shader = Shader { raw: unsafe { gpu.dev.create_shader_module(&info, None) }.ok()?, gpu: gpu.clone() };
+        let stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(shader.raw).name(&name);
+        let info = vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout.raw.raw);
         let made = unsafe { gpu.dev.create_compute_pipelines(vk::PipelineCache::null(), &[info], None) };
-        Some(Self { pipeline: Pipeline { raw: *made.ok()?.first()?, gpu: gpu.clone() }, layout, sets })
+        Some(Self { pipeline: Pipeline { raw: *made.ok()?.first()?, gpu: gpu.clone() }, layout: layout.clone() })
     }
+
+    /// `bindings` are the shader's bindings 0, 1, 2 and so on.
+    pub fn new(gpu: &Arc<Gpu>, file: &Path, bindings: &[vk::DescriptorType], push: usize) -> Option<Self> {
+        let bindings: Vec<_> = (0..).zip(bindings).map(|(i, kind)| binding(i, *kind)).collect();
+        let layout = Layout::new(gpu, &[vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings)], push)?;
+        Self::with(gpu, file, &layout)
+    }
+
+    /// The layout of its only descriptor set.
+    pub fn set(&self) -> vk::DescriptorSetLayout { self.layout.sets[0].raw }
 }
 
 /// Descriptor sets, `layouts` in order, from a pool that holds exactly `sizes`.
@@ -206,31 +282,48 @@ pub fn descriptor_sets(gpu: &Arc<Gpu>, max: u32, sizes: &[(vk::DescriptorType, u
 }
 
 /// What one binding of a descriptor set points at.
+#[derive(Clone, Copy)]
 pub enum Bind {
     Uniform(vk::DescriptorBufferInfo),
+    Buffer(vk::DescriptorBufferInfo),
+    /// One of the game's textures, or one of ours in the same layout.
     Texture(vk::Sampler, vk::ImageView),
+    Sampled(vk::ImageView),
+    /// One of ours that shaders also write to.
+    SampledGeneral(vk::ImageView),
     Storage(vk::ImageView),
 }
 
-pub fn bind(gpu: &Gpu, writes: &[(vk::DescriptorSet, u32, Bind)]) {
-    let info = |sampler, image_view, image_layout| vk::DescriptorImageInfo { sampler, image_view, image_layout };
+/// Fills in descriptors: a set, a binding, which of the binding's descriptors, and what goes there.
+pub fn bind_at(gpu: &Gpu, writes: &[(vk::DescriptorSet, u32, u32, Bind)]) {
+    let (readable, general) = (vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::ImageLayout::GENERAL);
+    let image = |sampler, image_view, image_layout| vk::DescriptorImageInfo { sampler, image_view, image_layout };
+    let none = vk::Sampler::null();
     let what: Vec<_> = writes
         .iter()
-        .map(|(_, _, b)| match b {
-            Bind::Uniform(u) => (UNIFORM, [*u], [vk::DescriptorImageInfo::default()]),
-            Bind::Texture(s, v) => (TEXTURE, [Default::default()], [info(*s, *v, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)]),
-            Bind::Storage(v) => (STORAGE, [Default::default()], [info(vk::Sampler::null(), *v, vk::ImageLayout::GENERAL)]),
+        .map(|(.., b)| match *b {
+            Bind::Uniform(part) => (UNIFORM, [part], [Default::default()]),
+            Bind::Buffer(part) => (STORAGE_BUFFER, [part], [Default::default()]),
+            Bind::Texture(sampler, view) => (TEXTURE, [Default::default()], [image(sampler, view, readable)]),
+            Bind::Sampled(view) => (SAMPLED, [Default::default()], [image(none, view, readable)]),
+            Bind::SampledGeneral(view) => (SAMPLED, [Default::default()], [image(none, view, general)]),
+            Bind::Storage(view) => (STORAGE, [Default::default()], [image(none, view, general)]),
         })
         .collect();
     let writes: Vec<_> = writes
         .iter()
         .zip(&what)
-        .map(|((set, binding, _), (ty, buffer, image))| {
-            let w = vk::WriteDescriptorSet::default().dst_set(*set).dst_binding(*binding).descriptor_type(*ty);
-            if *ty == UNIFORM { w.buffer_info(buffer) } else { w.image_info(image) }
+        .map(|((set, binding, element, _), (kind, buffer, image))| {
+            let w = vk::WriteDescriptorSet::default().dst_set(*set).dst_binding(*binding).dst_array_element(*element).descriptor_type(*kind);
+            if matches!(*kind, UNIFORM | STORAGE_BUFFER) { w.buffer_info(buffer) } else { w.image_info(image) }
         })
         .collect();
     unsafe { gpu.dev.update_descriptor_sets(&writes, &[]) }
+}
+
+pub fn bind(gpu: &Gpu, writes: &[(vk::DescriptorSet, u32, Bind)]) {
+    let writes: Vec<_> = writes.iter().map(|(set, binding, what)| (*set, *binding, 0, *what)).collect();
+    bind_at(gpu, &writes);
 }
 
 /// Views of the game's images, made once and kept.
@@ -254,7 +347,11 @@ impl Views {
     }
 }
 
-/// How an image is used on one side of a barrier.
+const SHADER_ANY: vk::AccessFlags = vk::AccessFlags::from_raw(vk::AccessFlags::SHADER_READ.as_raw() | vk::AccessFlags::SHADER_WRITE.as_raw());
+
+const COPY_ANY: vk::AccessFlags = vk::AccessFlags::from_raw(vk::AccessFlags::TRANSFER_READ.as_raw() | vk::AccessFlags::TRANSFER_WRITE.as_raw());
+
+/// How an image or a buffer is used on one side of a barrier.
 #[derive(Clone, Copy)]
 pub struct Use {
     pub layout: vk::ImageLayout,
@@ -271,6 +368,17 @@ impl Use {
     pub const READ: Self = Self::new(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags::COMPUTE_SHADER, vk::AccessFlags::SHADER_READ);
     /// Written by a shader.
     pub const WRITE: Self = Self::new(vk::ImageLayout::GENERAL, vk::PipelineStageFlags::COMPUTE_SHADER, vk::AccessFlags::SHADER_WRITE);
+    /// Read or written by a shader, as our own images are.
+    pub const SHADER: Self = Self::new(vk::ImageLayout::GENERAL, vk::PipelineStageFlags::COMPUTE_SHADER, SHADER_ANY);
+    /// Cleared or copied into, between passes that read and write it.
+    pub const CLEAR: Self = Self::new(vk::ImageLayout::GENERAL, vk::PipelineStageFlags::TRANSFER, vk::AccessFlags::TRANSFER_WRITE);
+    pub const COPY_WITHIN: Self = Self::new(vk::ImageLayout::GENERAL, vk::PipelineStageFlags::TRANSFER, COPY_ANY);
+    /// Written by a shader or cleared, whichever came last.
+    pub const SHADED_OR_CLEARED: Self = Self::new(
+        vk::ImageLayout::GENERAL,
+        vk::PipelineStageFlags::from_raw(Self::SHADER.stage.as_raw() | Self::CLEAR.stage.as_raw()),
+        vk::AccessFlags::from_raw(Self::WRITE.access.as_raw() | Self::CLEAR.access.as_raw()),
+    );
     pub const COPY_FROM: Self = Self::new(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::PipelineStageFlags::TRANSFER, vk::AccessFlags::TRANSFER_READ);
     pub const COPY_TO: Self = Self::new(vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::PipelineStageFlags::TRANSFER, vk::AccessFlags::TRANSFER_WRITE);
 
@@ -278,6 +386,9 @@ impl Use {
     pub fn game_wrote(layout: vk::ImageLayout) -> Self { Self::new(layout, vk::PipelineStageFlags::ALL_COMMANDS, vk::AccessFlags::MEMORY_WRITE) }
     /// The game may do anything with the image.
     pub fn game(layout: vk::ImageLayout) -> Self { Self::new(layout, vk::PipelineStageFlags::ALL_COMMANDS, vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE) }
+
+    /// The same use, whatever layout an image is in.
+    pub const fn in_layout(self, layout: vk::ImageLayout) -> Self { Self { layout, ..self } }
 
     /// Read by a shader or copied, whichever came last.
     pub fn copied_or_read() -> Self {
@@ -310,6 +421,12 @@ impl Commands<'_> {
         unsafe { self.gpu.dev.cmd_pipeline_barrier(self.raw, from.stage, to.stage, vk::DependencyFlags::empty(), &[], &[], &[barrier]) }
     }
 
+    /// Makes everything done so far as `from` finish, and show up, before anything done as `to`.
+    pub fn wait(&self, from: Use, to: Use) {
+        let barrier = vk::MemoryBarrier::default().src_access_mask(from.access).dst_access_mask(to.access);
+        unsafe { self.gpu.dev.cmd_pipeline_barrier(self.raw, from.stage, to.stage, vk::DependencyFlags::empty(), &[barrier], &[], &[]) }
+    }
+
     /// Gets our own image ready to be written by the next pass. `last` is how it was used before.
     pub fn write_next(&self, image: &Image, last: Use) { self.change(image.raw(), last.of(image.ready), Use::WRITE) }
 
@@ -319,33 +436,76 @@ impl Commands<'_> {
             return;
         }
         self.change(image.raw(), Use::FRESH, Use::COPY_TO);
-        let zero = vk::ClearColorValue { float32: [0.0; 4] };
-        unsafe { self.gpu.dev.cmd_clear_color_image(self.raw, image.raw(), Use::COPY_TO.layout, &zero, &[COLOR]) }
+        self.fill_image(image, Use::COPY_TO, 0.0);
         self.change(image.raw(), Use::COPY_TO, Use::READ);
         image.ready = true;
     }
 
-    /// Runs a pass over `w` x `h` pixels, in groups of 8 x 8.
-    pub fn run(&self, pass: &Pass, set: vk::DescriptorSet, push: &[u8], w: u32, h: u32) {
-        let (dev, compute) = (&self.gpu.dev, vk::PipelineBindPoint::COMPUTE);
+    pub fn fill_image(&self, image: &Image, now: Use, value: f32) {
+        let value = vk::ClearColorValue { float32: [value; 4] };
+        unsafe { self.gpu.dev.cmd_clear_color_image(self.raw, image.raw(), now.layout, &value, &[COLOR]) }
+    }
+
+    pub fn zero(&self, buffer: &Buffer) { unsafe { self.gpu.dev.cmd_fill_buffer(self.raw, buffer.raw(), 0, vk::WHOLE_SIZE, 0) } }
+
+    pub fn copy_buffer(&self, from: &Buffer, to: &Buffer) {
+        let all = vk::BufferCopy { src_offset: 0, dst_offset: 0, size: from.size };
+        unsafe { self.gpu.dev.cmd_copy_buffer(self.raw, from.raw(), to.raw(), &[all]) }
+    }
+
+    /// Runs `x` x `y` groups of a pass. With no `sets`, the ones bound before stay.
+    pub fn dispatch(&self, pass: &Pass, sets: &[vk::DescriptorSet], push: &[u8], x: u32, y: u32) {
+        let (dev, compute, layout) = (&self.gpu.dev, vk::PipelineBindPoint::COMPUTE, pass.layout.raw.raw);
         unsafe {
             dev.cmd_bind_pipeline(self.raw, compute, pass.pipeline.raw);
-            dev.cmd_bind_descriptor_sets(self.raw, compute, pass.layout.raw, 0, &[set], &[]);
-            if !push.is_empty() {
-                dev.cmd_push_constants(self.raw, pass.layout.raw, vk::ShaderStageFlags::COMPUTE, 0, push);
+            if !sets.is_empty() {
+                dev.cmd_bind_descriptor_sets(self.raw, compute, layout, 0, sets, &[]);
             }
-            dev.cmd_dispatch(self.raw, w.div_ceil(8), h.div_ceil(8), 1);
+            if !push.is_empty() {
+                dev.cmd_push_constants(self.raw, layout, vk::ShaderStageFlags::COMPUTE, 0, push);
+            }
+            dev.cmd_dispatch(self.raw, x, y, 1);
         }
     }
 
-    /// Copies `w` x `h` pixels to `x`, `y` in `to`, converting between formats.
-    pub fn copy(&self, from: vk::Image, to: vk::Image, x: i32, y: i32, w: u32, h: u32) {
-        let layer = vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 };
-        let at = |x, y, z| vk::Offset3D { x, y, z };
-        let (w, h) = (w as i32, h as i32);
-        let blit = vk::ImageBlit { src_subresource: layer, src_offsets: [at(0, 0, 0), at(w, h, 1)], dst_subresource: layer, dst_offsets: [at(x, y, 0), at(x + w, y + h, 1)] };
-        unsafe { self.gpu.dev.cmd_blit_image(self.raw, from, Use::COPY_FROM.layout, to, Use::COPY_TO.layout, &[blit], vk::Filter::NEAREST) }
+    /// Runs a pass over `w` x `h` pixels, in groups of 8 x 8.
+    pub fn run(&self, pass: &Pass, set: vk::DescriptorSet, push: &[u8], w: u32, h: u32) {
+        self.dispatch(pass, &[set], push, w.div_ceil(8), h.div_ceil(8));
     }
+
+    /// Copies one rectangle over another, converting between formats and scaling if their sizes
+    /// differ.
+    pub fn copy(&self, from: vk::Image, source: Rect, to: vk::Image, to_layout: vk::ImageLayout, target: Rect) {
+        let corners = |r: Rect| [vk::Offset3D { x: r.x, y: r.y, z: 0 }, vk::Offset3D { x: r.x + r.w as i32, y: r.y + r.h as i32, z: 1 }];
+        let blit = vk::ImageBlit { src_subresource: LAYER, src_offsets: corners(source), dst_subresource: LAYER, dst_offsets: corners(target) };
+        let same = (source.w, source.h) == (target.w, target.h) || (source.w, source.h) == (1, 1);
+        let filter = if same { vk::Filter::NEAREST } else { vk::Filter::LINEAR };
+        unsafe { self.gpu.dev.cmd_blit_image(self.raw, from, Use::COPY_FROM.layout, to, to_layout, &[blit], filter) }
+    }
+
+    /// Copies one pixel to another in the same image, which has to be in the general layout.
+    pub fn copy_pixel(&self, image: &Image, from: i32, to: i32) {
+        let at = |x| vk::Offset3D { x, y: 0, z: 0 };
+        let copy = vk::ImageCopy { src_subresource: LAYER, src_offset: at(from), dst_subresource: LAYER, dst_offset: at(to), extent: vk::Extent3D { width: 1, height: 1, depth: 1 } };
+        let general = vk::ImageLayout::GENERAL;
+        unsafe { self.gpu.dev.cmd_copy_image(self.raw, image.raw(), general, image.raw(), general, &[copy]) }
+    }
+}
+
+const LAYER: vk::ImageSubresourceLayers = vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 };
+
+/// A part of an image.
+#[derive(Clone, Copy)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Rect {
+    /// The top left `w` x `h` pixels.
+    pub fn of(w: u32, h: u32) -> Self { Self { x: 0, y: 0, w, h } }
 }
 
 /// A plain struct as bytes, for push constants. Only for `repr(C)` structs without padding.
