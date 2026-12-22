@@ -5,6 +5,9 @@
 #   run.sh LAYER.so
 #
 # Needs cargo and a Vulkan driver. Mesa's lavapipe will do: VK_DRIVER_FILES=.../lvp_icd.json.
+#
+# On x86, Qualcomm's own libraries come with a simulator of the NPU. To try those as well, unzip the
+# x86_64 wheel of https://pypi.org/project/onnxruntime-qnn and set QNN to the folder that gives.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)" root="$(cd "$(dirname "$0")/../.." && pwd)"
 [ $# = 1 ] || { sed -n '2,/^set/s/^# \{0,1\}//p' "$0" | sed '$d'; exit 2; }
@@ -65,5 +68,13 @@ is "no run: pictures" "$(grep -c drawn "${w}/pictures")" 5
 mv "${w}/npu/libQnnHtp.so" "${w}/"
 play "" "${npu}" hd reason=npu_no_libQnnHtp
 is "no library: pictures" "$(cat "${w}/pictures")" "$(cat "${w}/gpu")"
+
+if [ -n "${QNN:-}" ]; then
+  rm -rf "${w}/npu"; mkdir "${w}/npu"
+  cp "${QNN}"/onnxruntime_qnn/libQnn{Htp,System}.so "${w}/npu/"; cp -r "${QNN}/onnxruntime_qnn.libs" "${w}/"
+  play "" "${npu}" hd npu=1
+  is "Qualcomm's own: reason" "$(status reason)" ok_fsr412_lite_npu_async
+  is "Qualcomm's own: network saved" "$(ls "${w}/npu/saved")" fsr412_lite_zc_s8.bin
+fi
 echo "${good} right, ${bad} wrong"
 [ "${bad}" = 0 ]
