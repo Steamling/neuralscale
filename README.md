@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/neuralscale-banner.png" alt="The steamling, Steamling's little red dragon, holding a blocky picture of himself that passes through a neural network and comes out sharp on a handheld" width="100%">
+</p>
+
 # NeuralScale for Steamling
 
 Makes Windows games run faster on Snapdragon handhelds: the game draws a smaller picture, and
