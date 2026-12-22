@@ -139,7 +139,7 @@ impl Pace {
             Self::Medium => (true, 200, 0, ([0x30, 0x60, 0x60], [0x140, 0x200, 0x200]), 500),
             Self::Fast => (false, 100, 150, ([0x30, 0x60, 0x80], [0x140, 0x200, 0x280]), 1000),
             Self::Turbo => (false, 100, 1000, ([0x40, 0x80, 0xa0], [0x180, 0x280, 0x280]), 2000),
-            Self::Burst => (false, 100, 9999, ([0xa0; 3], [0xffff; 3]), 0),
+            Self::Burst => (false, 100, 9999, ([0xa0; 3], [0xffff; 3]), 1_000_000),
         };
         let one = |option, value: u32| PowerSetting { option, values: std::array::from_fn(|i| if i == 0 { value } else { 0 }) };
         let ([a, b, c], [x, y, z]) = (clocks, maths);
