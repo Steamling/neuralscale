@@ -222,7 +222,7 @@ impl Runtime {
         unsafe {
             let system: &SystemProvider = provider(system, c"QnnSystemInterface_getProviders", |p: &SystemProvider| p.version[0] == 1)?;
             let main: &Provider = provider(main, c"QnnInterface_getProviders", |p: &Provider| p.version[0] == 2)?;
-            // It takes the NPU a moment to clear away the last game, and until then it takes no other.
+            // The NPU has been seen to say no once and yes the next time, so this asks again.
             const TRIES: u32 = 40;
             const PAUSE: Duration = Duration::from_millis(250);
             let mut tries = 1;
