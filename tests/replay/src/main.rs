@@ -192,26 +192,33 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
     let status = std::env::var_os("NEURALSCALE_STATUS_FILE").unwrap_or_default();
     let mut waiting = std::env::var("REPLAY_WAIT_FOR").ok();
     let (mut t, mut seq, waited) = (0, 100, waiting.is_some());
+    // To see how fast it is, the same picture is played over and over. Making a new one takes so long
+    // that the GPU would slow down in between.
+    let fast = std::env::var_os("REPLAY_FAST").is_some();
+    let mut times = Vec::new();
     while t < frames {
         let (render, jitter) = (s.render_at(t), scene::jitter(t));
-        for y in 0..s.render[1] {
-            for x in 0..s.render[0] {
-                let p = scene::at((x as f32 + 0.5 + jitter[0]) / render[0] as f32, (y as f32 + 0.5 + jitter[1]) / render[1] as f32, t);
-                color.put(x, y, p.color);
-                depth.put(x, y, [if s.depth_inverted() { p.near } else { 1.0 - p.near }; 4]);
-                mask.put(x, y, [f32::from(p.bright > 0.9); 4]);
+        let again = fast && seq > 100;
+        if !again {
+            for y in 0..s.render[1] {
+                for x in 0..s.render[0] {
+                    let p = scene::at((x as f32 + 0.5 + jitter[0]) / render[0] as f32, (y as f32 + 0.5 + jitter[1]) / render[1] as f32, t);
+                    color.put(x, y, p.color);
+                    depth.put(x, y, [if s.depth_inverted() { p.near } else { 1.0 - p.near }; 4]);
+                    mask.put(x, y, [f32::from(p.bright > 0.9); 4]);
+                }
             }
-        }
-        for y in 0..motion_size[1] {
-            for x in 0..motion_size[0] {
-                let p = scene::at((x as f32 + 0.5) / motion_size[0] as f32, (y as f32 + 0.5) / motion_size[1] as f32, t);
-                motion.put(x, y, [p.moved[0] * render[0] as f32 * s.mv_scale[0], p.moved[1] * render[1] as f32 * s.mv_scale[1], 0.0, 0.0]);
+            for y in 0..motion_size[1] {
+                for x in 0..motion_size[0] {
+                    let p = scene::at((x as f32 + 0.5) / motion_size[0] as f32, (y as f32 + 0.5) / motion_size[1] as f32, t);
+                    motion.put(x, y, [p.moved[0] * render[0] as f32 * s.mv_scale[0], p.moved[1] * render[1] as f32 * s.mv_scale[1], 0.0, 0.0]);
+                }
             }
+            exposure.put(0, 0, [0.7 + 0.1 * t as f32; 4]);
         }
-        exposure.put(0, 0, [0.7 + 0.1 * t as f32; 4]);
 
         unsafe { d.begin_command_buffer(c, &once) }?;
-        for image in [&mut color, &mut depth, &mut motion, &mut mask, &mut exposure] {
+        for image in [&mut color, &mut depth, &mut motion, &mut mask, &mut exposure].into_iter().filter(|_| !again) {
             gpu.upload(c, image);
         }
         // pink, to see what was left out
@@ -236,18 +243,26 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
         mailbox.put(seq, &frame);
         gpu.ring(c, &mail, Ring::Frame, seq);
         let drawn = if mailbox.drawn(seq) { "drawn" } else { "left alone" };
-        gpu.download(c, &mut output);
+        if !fast {
+            gpu.download(c, &mut output);
+        }
         unsafe { d.end_command_buffer(c) }?;
         if std::env::var_os("REPLAY_DRY").is_some() {
             println!("frame {t} {drawn}, not run");
             t += 1;
             continue;
         }
+        let started = std::time::Instant::now();
         run()?;
         if let Some(line) = &waiting {
             if std::fs::read_to_string(&status).is_ok_and(|s| s.lines().any(|l| l == line)) {
                 waiting = None;
             }
+            continue;
+        }
+        if fast {
+            times.push(started.elapsed().as_secs_f32() * 1000.0);
+            t += 1;
             continue;
         }
         let picture = output.pixels.bytes();
@@ -256,6 +271,10 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
             std::fs::write(format!("{prefix}-{t}.raw"), picture)?;
         }
         t += 1;
+    }
+    times.sort_by(f32::total_cmp);
+    if let (Some(least), Some(most)) = (times.first(), times.last()) {
+        println!("{frames} frames, each {:.1} ms, or from {least:.1} to {most:.1}", times[times.len() / 2]);
     }
     unsafe {
         d.device_wait_idle()?;
