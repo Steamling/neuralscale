@@ -1,5 +1,5 @@
 [workspace]
-members = ["layer"]
+members = ["proto", "layer", "tests/replay"]
 resolver = "2"
 
 [profile.release]

@@ -1,5 +1,5 @@
 //! NeuralScale's Vulkan layer. It sits between a game and the driver, waits for the bridge DLLs
-//! inside the game to hand it a frame (`proto`), and upscales it on the GPU.
+//! inside the game to hand it a frame (`neuralscale_proto`), and upscales it on the GPU.
 
 mod features;
 mod fsr3;
@@ -11,7 +11,6 @@ mod inputs;
 mod layer;
 mod loader;
 pub mod log;
-mod proto;
 mod rdr2;
 mod settings;
 mod sgsr2;

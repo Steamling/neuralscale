@@ -19,24 +19,23 @@ pub enum Backend {
 
 use Backend::*;
 
-/// Every backend by the name it has in the settings, its number in the mailbox, and the name the
-/// status file and Governor show.
-const BACKENDS: [(Backend, &str, u64, &str); 7] = [
-    (Auto, "auto", 8, "Auto"),
-    (Fsr3, "fsr3", 0, "FSR3.1-GPU"),
-    (Sgsr2, "sgsr2", 7, "SGSR2-Adreno"),
-    (Lite, "fsr4_1_lite_gpu", 5, "FSR4.1-Lite-GPU"),
-    (LiteNpu, "fsr4_1_lite_npu", 3, "FSR4.1-Lite-NPU"),
-    (Full, "fsr4_1_full_gpu", 6, "FSR4.1-Full-GPU"),
-    (FullNpu, "fsr4_1_full_npu", 4, "FSR4.1-Full-NPU"),
+/// Every backend by the name it has in the settings, and the name the status file and
+/// Governor show.
+const BACKENDS: [(Backend, &str, &str); 7] = [
+    (Auto, "auto", "Auto"),
+    (Fsr3, "fsr3", "FSR3.1-GPU"),
+    (Sgsr2, "sgsr2", "SGSR2-Adreno"),
+    (Lite, "fsr4_1_lite_gpu", "FSR4.1-Lite-GPU"),
+    (LiteNpu, "fsr4_1_lite_npu", "FSR4.1-Lite-NPU"),
+    (Full, "fsr4_1_full_gpu", "FSR4.1-Full-GPU"),
+    (FullNpu, "fsr4_1_full_npu", "FSR4.1-Full-NPU"),
 ];
 
 impl Backend {
     fn parse(name: &str) -> Self { BACKENDS.iter().find(|b| b.1 == name.trim()).map_or(Auto, |b| b.0) }
-    fn row(self) -> &'static (Backend, &'static str, u64, &'static str) { BACKENDS.iter().find(|b| b.0 == self).unwrap_or(&BACKENDS[0]) }
+    fn row(self) -> &'static (Backend, &'static str, &'static str) { BACKENDS.iter().find(|b| b.0 == self).unwrap_or(&BACKENDS[0]) }
     pub fn name(self) -> &'static str { self.row().1 }
-    pub fn number(self) -> u64 { self.row().2 }
-    pub fn tag(self) -> &'static str { self.row().3 }
+    pub fn tag(self) -> &'static str { self.row().2 }
 }
 
 /// A `NEURALSCALE_...` variable, if it's set to anything.
@@ -83,9 +82,6 @@ impl Live {
             }
         }
     }
-
-    /// The way the mailbox has it, for the bridge DLLs.
-    pub fn packed(&self) -> u64 { self.backend.number() | u64::from(self.enabled) << 8 | ((self.sharpness * 1000.0 + 0.5) as u64) << 16 }
 }
 
 /// Keeps `Live` up to date with the control file.
@@ -133,6 +129,5 @@ mod tests {
 
     #[test]
     fn mailbox_word() {
-        assert_eq!(Live { enabled: true, backend: Lite, sharpness: 0.5 }.packed(), 5 | 1 << 8 | 500 << 16);
     }
 }

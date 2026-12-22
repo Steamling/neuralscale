@@ -8,7 +8,7 @@
 
 use crate::gpu::{Commands, Gpu, Image, Rect, Timer, Use, Views};
 use crate::inputs::{hand_over, pre_exposure, Done, Inputs, Job, Reason, Steady};
-use crate::proto;
+use neuralscale_proto::flag;
 use crate::upscaler::Engine;
 use ash::vk;
 use std::path::Path;
@@ -195,7 +195,7 @@ impl<N: Network> Engine for Fsr4<N> {
             self.network.prepare(&cmd);
             cmd.wait(Use::CLEAR, Use::SHADER);
         }
-        let reset = std::mem::take(&mut self.reset) | !std::mem::replace(&mut self.started, true) | job.flag(proto::FLAG_RESET);
+        let reset = std::mem::take(&mut self.reset) | !std::mem::replace(&mut self.started, true) | job.flag(flag::RESET);
         inputs.take(&cmd);
         let layout = place.layout_or(vk::ImageLayout::GENERAL);
         if direct.is_some() {
@@ -225,7 +225,7 @@ impl<N: Network> Fsr4<N> {
     /// instead: that's only for HDR without any exposure of its own, or when it's asked for.
     fn expose(&mut self, cmd: &Commands, job: &Job, reset: bool) -> bool {
         let ours = &self.images.exposure;
-        let forced = job.flag(proto::FLAG_AUTO_EXPOSURE);
+        let forced = job.flag(flag::AUTO_EXPOSURE);
         if let Some(given) = job.exposure.known().filter(|_| !forced) {
             let layout = job.frame.exposure.layout_or(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
             cmd.change(given.image, Use::game_wrote(layout), Use::COPY_FROM);
@@ -241,7 +241,7 @@ impl<N: Network> Fsr4<N> {
             return false;
         }
         let own_value = pre_exposure(job.frame).is_some_and(|e| (e - 1.0).abs() > 1e-3);
-        let measure = forced || (job.flag(proto::FLAG_HDR) && !own_value);
+        let measure = forced || (job.flag(flag::HDR) && !own_value);
         if !measure && self.exposed {
             cmd.change(ours.raw(), Use::SHADER_OR_CLEAR, Use::CLEAR);
             cmd.fill_image(ours, Use::CLEAR, 1.0);

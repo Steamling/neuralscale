@@ -5,7 +5,8 @@
 use crate::gpu::{bind, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Image, Pass, Timer, Use, Views, SLOTS, STORAGE, TEXTURE, UNIFORM};
 use crate::inputs::{hand_over, Done, Inputs, Job, Params, Reason, Samplers, Steady};
 use crate::upscaler::Engine;
-use crate::{proto, say};
+use crate::say;
+use neuralscale_proto::flag;
 use ash::vk;
 use std::path::Path;
 use std::sync::Arc;
@@ -190,7 +191,7 @@ impl Engine for Sgsr2 {
         let now = slot % 2;
         let before = now ^ 1;
         cmd.clear_if_fresh(&mut self.empty);
-        let reset = std::mem::take(&mut self.reset) || !large.history[before].ready || !small.luma[before].ready || job.flag(proto::FLAG_RESET);
+        let reset = std::mem::take(&mut self.reset) || !large.history[before].ready || !small.luma[before].ready || job.flag(flag::RESET);
         cmd.clear_if_fresh(&mut small.luma[before]);
         cmd.clear_if_fresh(&mut large.history[before]);
 

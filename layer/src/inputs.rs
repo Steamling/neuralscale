@@ -2,7 +2,7 @@
 //! work out from it.
 
 use crate::gpu::{self, Commands, Gpu, Image, Rect, Sampler, Use, Views};
-use crate::proto::{self, Frame, ImageRef};
+use neuralscale_proto::{flag, Frame, ImageRef};
 use ash::vk;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -185,11 +185,11 @@ impl Steady {
     pub fn motion(&mut self, job: &Job, render: (u32, u32), reset: bool) -> Motion {
         let f = job.frame;
         let (rw, rh) = render;
-        let (mv_w, mv_h) = if f.flags & proto::FLAG_DISPLAY_RES_MV != 0 { (job.out_w, job.out_h) } else { render };
+        let (mv_w, mv_h) = if f.flags & flag::DISPLAY_RES_MV != 0 { (job.out_w, job.out_h) } else { render };
         let scale = |s: f32, size: u32| (if s != 0.0 { s } else { 1.0 }) / size as f32;
         let jitter = [f.jitter_x, f.jitter_y];
         let jitter_cancel = match self.last_jitter.replace(jitter) {
-            Some(last) if f.flags & proto::FLAG_MV_JITTERED != 0 && !reset => [(last[0] - jitter[0]) / rw as f32, (last[1] - jitter[1]) / rh as f32],
+            Some(last) if f.flags & flag::MV_JITTERED != 0 && !reset => [(last[0] - jitter[0]) / rw as f32, (last[1] - jitter[1]) / rh as f32],
             _ => [0.0; 2],
         };
         Motion { scale: [scale(f.mv_scale_x, mv_w), scale(f.mv_scale_y, mv_h)], jitter_cancel }
@@ -210,8 +210,8 @@ impl Params {
             render: [render.0, render.1],
             output: [job.out_w, job.out_h],
             flags: flag(inputs.depth.is_some(), 0)
-                | flag(f.flags & proto::FLAG_DEPTH_INVERTED != 0, 1)
-                | flag(f.flags & proto::FLAG_DISPLAY_RES_MV != 0, 2)
+                | flag(f.flags & flag::DEPTH_INVERTED != 0, 1)
+                | flag(f.flags & flag::DISPLAY_RES_MV != 0, 2)
                 | flag(reset, 3)
                 | flag(inputs.reactive.is_some(), 4)
                 | flag(inputs.exposure.is_some(), 5),

@@ -2,15 +2,15 @@
 //! the one that does the work is `cmd_update_buffer`, where the bridge DLLs ring the doorbell.
 
 use crate::features::Support;
-use crate::gpu::{Commands, Gpu, Timer};
+use crate::gpu::Gpu;
 use crate::inputs::{Job, Picture};
 use crate::loader;
-use crate::proto::{self, Answer, Frame, ImageRef, Mailbox, Ring};
-use crate::settings::{self, Backend, Control};
+use crate::settings::{self, Control};
 use crate::status::Status;
 use crate::upscaler::{Outcome, Upscaler};
 use crate::{rdr2, say, spoof};
 use ash::vk::{self, Handle};
+use neuralscale_proto::{flag, Bell, Frame, ImageRef, Mailbox, Ring};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -36,7 +36,7 @@ struct Images {
     gone: Vec<vk::Image>,
 }
 
-/// A buffer that has the size of a mailbox.
+/// A buffer that has the size of a mailbox, and may be a bridge DLL's.
 struct Candidate {
     buffer: vk::Buffer,
     memory: vk::DeviceMemory,
@@ -45,18 +45,11 @@ struct Candidate {
     at: usize,
 }
 
-/// The buffers that could be a bridge DLL's.
-#[derive(Default)]
-struct Seam {
-    mailboxes: Vec<Candidate>,
-    markers: Vec<vk::Buffer>,
-}
-
-impl Seam {
-    /// The mailbox in use, which has its magic number filled in.
+impl Candidate {
+    /// The mailbox, if it is one: then its magic number is filled in.
     fn mailbox(&self) -> Option<&Mailbox> {
-        // They stay mapped until `unmap_memory` or `destroy_buffer` takes them off the list.
-        self.mailboxes.iter().rev().filter(|b| b.at != 0).map(|b| unsafe { &*(b.at as *const Mailbox) }).find(|m| m.is_one())
+        // It stays mapped until `unmap_memory` or `destroy_buffer` takes it off the list.
+        (self.at != 0).then(|| unsafe { &*(self.at as *const Mailbox) }).filter(|m| m.is_one())
     }
 }
 
@@ -65,19 +58,14 @@ struct Work {
     upscaler: Upscaler,
     control: Control,
     status: Status,
-    /// Times Intel's own XeSS.
-    xess: Timer,
-    xess_slot: usize,
-    xess_frames: u64,
 }
 
 struct Device {
     raw: ash::Device,
     next: vk::PFN_vkGetDeviceProcAddr,
     images: Mutex<Images>,
-    seam: Mutex<Seam>,
+    mailboxes: Mutex<Vec<Candidate>>,
     work: Mutex<Option<Work>>,
-    gpu: Arc<Gpu>,
 }
 
 /// By `loader::owner`. There are never more than a few.
@@ -235,8 +223,8 @@ unsafe extern "system" fn create_device(physical: vk::PhysicalDevice, info: *con
     let mut status = Status::new(driver);
     let live = control.now();
     status.write(&live, &Frame::default(), &Outcome { tag: live.backend.tag(), npu_state: "standby", reason: "standby".into(), ..Default::default() });
-    let work = Work { upscaler: Upscaler::new(gpu.clone(), settings::fixed().assets.clone()), control, status, xess: Timer::new(&gpu), xess_slot: 0, xess_frames: 0 };
-    put(&DEVICES, loader::owner(device), Device { raw, next, images: Default::default(), seam: Default::default(), work: Mutex::new(Some(work)), gpu });
+    let work = Work { upscaler: Upscaler::new(gpu, settings::fixed().assets.clone()), control, status };
+    put(&DEVICES, loader::owner(device), Device { raw, next, images: Default::default(), mailboxes: Default::default(), work: Mutex::new(Some(work)) });
     result
 }
 
@@ -257,10 +245,8 @@ unsafe extern "system" fn create_buffer(device: vk::Device, info: *const vk::Buf
     let result = (d.raw.fp_v1_0().create_buffer)(device, info, allocator, made);
     if result == vk::Result::SUCCESS {
         let vk::BufferCreateInfo { size, usage, .. } = *info;
-        if size == proto::MAILBOX_BYTES && usage.contains(vk::BufferUsageFlags::STORAGE_BUFFER) {
-            lock(&d.seam).mailboxes.push(Candidate { buffer: *made, memory: vk::DeviceMemory::null(), offset: 0, at: 0 });
-        } else if size == proto::MARKER_BYTES && usage.contains(vk::BufferUsageFlags::TRANSFER_DST) {
-            lock(&d.seam).markers.push(*made);
+        if size == Mailbox::BYTES && usage == Mailbox::USAGE {
+            lock(&d.mailboxes).push(Candidate { buffer: *made, memory: vk::DeviceMemory::null(), offset: 0, at: 0 });
         }
     }
     result
@@ -268,11 +254,7 @@ unsafe extern "system" fn create_buffer(device: vk::Device, info: *const vk::Buf
 
 unsafe extern "system" fn destroy_buffer(device: vk::Device, buffer: vk::Buffer, allocator: *const vk::AllocationCallbacks) {
     let Some(d) = device_of(device) else { return };
-    {
-        let mut seam = lock(&d.seam);
-        seam.mailboxes.retain(|b| b.buffer != buffer);
-        seam.markers.retain(|b| *b != buffer);
-    }
+    lock(&d.mailboxes).retain(|b| b.buffer != buffer);
     (d.raw.fp_v1_0().destroy_buffer)(device, buffer, allocator);
 }
 
@@ -280,7 +262,7 @@ unsafe extern "system" fn bind_buffer_memory(device: vk::Device, buffer: vk::Buf
     let Some(d) = device_of(device) else { return FAILED };
     let result = (d.raw.fp_v1_0().bind_buffer_memory)(device, buffer, memory, offset);
     if result == vk::Result::SUCCESS {
-        if let Some(b) = lock(&d.seam).mailboxes.iter_mut().find(|b| b.buffer == buffer) {
+        if let Some(b) = lock(&d.mailboxes).iter_mut().find(|b| b.buffer == buffer) {
             (b.memory, b.offset) = (memory, offset);
         }
     }
@@ -291,9 +273,9 @@ unsafe extern "system" fn map_memory(device: vk::Device, memory: vk::DeviceMemor
     let Some(d) = device_of(device) else { return FAILED };
     let result = (d.raw.fp_v1_0().map_memory)(device, memory, offset, size, flags, at);
     if result == vk::Result::SUCCESS {
-        for b in lock(&d.seam).mailboxes.iter_mut().filter(|b| b.memory == memory && b.offset >= offset) {
+        for b in lock(&d.mailboxes).iter_mut().filter(|b| b.memory == memory && b.offset >= offset) {
             let inside = b.offset - offset;
-            if size == vk::WHOLE_SIZE || inside + proto::MAILBOX_BYTES <= size {
+            if size == vk::WHOLE_SIZE || inside + Mailbox::BYTES <= size {
                 b.at = *at as usize + inside as usize;
             }
         }
@@ -303,7 +285,7 @@ unsafe extern "system" fn map_memory(device: vk::Device, memory: vk::DeviceMemor
 
 unsafe extern "system" fn unmap_memory(device: vk::Device, memory: vk::DeviceMemory) {
     let Some(d) = device_of(device) else { return };
-    for b in lock(&d.seam).mailboxes.iter_mut().filter(|b| b.memory == memory) {
+    for b in lock(&d.mailboxes).iter_mut().filter(|b| b.memory == memory) {
         b.at = 0;
     }
     (d.raw.fp_v1_0().unmap_memory)(device, memory);
@@ -334,8 +316,8 @@ unsafe extern "system" fn destroy_image(device: vk::Device, image: vk::Image, al
 
 unsafe extern "system" fn cmd_update_buffer(commands: vk::CommandBuffer, buffer: vk::Buffer, offset: u64, size: u64, data: *const c_void) {
     let Some(d) = device_of(commands) else { return };
-    if offset == 0 && size == 16 && !data.is_null() {
-        let ring = Ring::parse(std::slice::from_raw_parts(data.cast(), 16));
+    if offset == Mailbox::BELL_AT && size == size_of::<Bell>() as u64 && !data.is_null() {
+        let ring = Ring::parse(data.cast::<Bell>().read_unaligned());
         if ring.is_some_and(|(ring, seq)| d.answer(commands, buffer, ring, seq)) {
             // it was only ever meant for us
             return;
@@ -346,44 +328,23 @@ unsafe extern "system" fn cmd_update_buffer(commands: vk::CommandBuffer, buffer:
 
 impl Device {
     /// False if it isn't a bridge DLL ringing after all.
-    fn answer(&self, commands: vk::CommandBuffer, marker: vk::Buffer, ring: Ring, seq: u64) -> bool {
-        let seam = lock(&self.seam);
-        let Some(mailbox) = seam.mailbox().filter(|_| seam.markers.contains(&marker)) else { return false };
+    fn answer(&self, commands: vk::CommandBuffer, buffer: vk::Buffer, ring: Ring, seq: u64) -> bool {
+        let mailboxes = lock(&self.mailboxes);
+        let Some(mailbox) = mailboxes.iter().find(|b| b.buffer == buffer).and_then(Candidate::mailbox) else { return false };
         let mut work = lock(&self.work);
         let Some(work) = work.as_mut() else { return false };
         let live = work.control.now();
-        mailbox.set_live(live.packed());
-        let cmd = Commands { gpu: &self.gpu, raw: commands };
-        match ring {
-            Ring::Hello => {
+        match (ring, mailbox.frame(seq)) {
+            (Ring::Hello, _) => {
                 say!(INFO, "a bridge DLL is here, and gets {}", live.backend.name());
-                mailbox.answer(seq, work.upscaler.ready(), &Answer { drawn: true, upscaled: true, ..Default::default() });
+                mailbox.answer(seq, false);
             }
-            Ring::XessBegins => work.xess_slot = work.xess.begin(&cmd),
-            Ring::XessRan => {
-                work.xess.end(&cmd, work.xess_slot);
-                work.xess_frames += 1;
-                let gpu_us = if work.xess.last_us != 0 { work.xess.last_us } else { mailbox.xess_us() };
-                mailbox.answer(seq, work.upscaler.ready(), &Answer { drawn: true, upscaled: true, frames: work.xess_frames, gpu_us, ..Default::default() });
-                let done = Outcome { active: true, upscaled: true, tag: "XeSS3-DP4a", reason: "ok_xess3_dp4a".into(), gpu_us, frames: work.xess_frames, ..Default::default() };
-                work.status.write(&live, &mailbox.frame(seq), &done);
-            }
-            Ring::Frame => {
-                let mut frame = mailbox.frame(seq);
-                let mut with = live;
-                let failed = frame.flags & proto::FLAG_XESS_FAILED != 0;
-                if failed {
-                    with.backend = Backend::Fsr3;
-                }
-                let mut done = self.upscale(work, commands, &mut frame, &with);
-                if failed {
-                    done.tag = "FSR3.1-GPU (XeSS fallback)";
-                    done.reason = xess_reason(&frame).into();
-                }
-                let Outcome { active: drawn, upscaled, npu, frames, gpu_us, npu_us, .. } = done;
-                mailbox.answer(seq, work.upscaler.ready(), &Answer { drawn, upscaled, npu, frames, gpu_us, npu_us });
+            (Ring::Frame, Some(mut frame)) => {
+                let done = self.upscale(work, commands, &mut frame, &live);
+                mailbox.answer(seq, done.active);
                 work.status.write(&live, &frame, &done);
             }
+            (Ring::Frame, None) => return false,
         }
         true
     }
@@ -391,13 +352,13 @@ impl Device {
     fn upscale(&self, work: &mut Work, commands: vk::CommandBuffer, frame: &mut Frame, live: &settings::Live) -> Outcome {
         let fixed = settings::fixed();
         if fixed.not_hdr {
-            frame.flags &= !proto::FLAG_HDR;
+            frame.flags &= !flag::HDR;
         }
         if fixed.auto_exposure {
-            frame.flags |= proto::FLAG_AUTO_EXPOSURE;
+            frame.flags |= flag::AUTO_EXPOSURE;
         }
         if fixed.no_display_mv {
-            frame.flags &= !proto::FLAG_DISPLAY_RES_MV;
+            frame.flags &= !flag::DISPLAY_RES_MV;
         }
 
         let mut images = lock(&self.images);
@@ -414,12 +375,10 @@ impl Device {
         frame.render_h = or(frame.render_h, color.map(|m| m.h));
         frame.output_w = or(frame.output_w, output.map(|m| m.w));
         frame.output_h = or(frame.output_h, output.map(|m| m.h));
-        // how big the image itself is, whatever the game said
-        let whole = |said: u32, drawn: u32, real: Option<u32>| if or(said, Some(drawn)) >= drawn { or(said, Some(drawn)) } else { real.filter(|r| *r >= drawn).unwrap_or(said) };
         let job = Job {
             color: picture(&frame.color),
-            color_w: whole(frame.color.width, frame.render_w, color.map(|m| m.w)),
-            color_h: whole(frame.color.height, frame.render_h, color.map(|m| m.h)),
+            color_w: color.map_or(frame.color.width, |m| m.w),
+            color_h: color.map_or(frame.color.height, |m| m.h),
             depth: picture(&frame.depth),
             motion: picture(&frame.motion),
             reactive: picture(&frame.reactive),
@@ -436,20 +395,6 @@ impl Device {
             return Outcome { tag: live.backend.tag(), reason: "empty_frame".into(), ..Default::default() };
         }
         work.upscaler.run(commands, &job, live)
-    }
-}
-
-/// What the DLL noted about why Intel's XeSS didn't run.
-fn xess_reason(frame: &Frame) -> String {
-    let code = frame.pad[1] as i32;
-    match frame.pad[0] {
-        1 => format!("xess3_load_err_{code}"),
-        2 => format!("xess3_proc_missing_{code}"),
-        3 => format!("xess3_ctx_rc_{code}"),
-        4 => format!("xess3_init_rc_{code}"),
-        5 => format!("xess3_exec_rc_{code}"),
-        6 => format!("xess3_handles_{code}"),
-        other => format!("xess3_fallback_{other}_{code}"),
     }
 }
 

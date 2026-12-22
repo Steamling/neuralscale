@@ -17,8 +17,6 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct Outcome {
     pub active: bool,
-    /// It was upscaled, not just stretched.
-    pub upscaled: bool,
     pub npu: bool,
     pub npu_state: &'static str,
     pub tag: &'static str,
@@ -53,9 +51,6 @@ impl Upscaler {
     pub fn new(gpu: Arc<Gpu>, assets: PathBuf) -> Self {
         Self { views: Views::default(), fsr3: None, sgsr2: None, lite: None, full: None, last: None, assets, gpu }
     }
-
-    /// Whether anything has been set up yet.
-    pub fn ready(&self) -> bool { matches!(self.fsr3, Some(Ok(_))) || matches!(self.sgsr2, Some(Ok(_))) || matches!(self.lite, Some(Ok(_))) || matches!(self.full, Some(Ok(_))) }
 
     fn reset(&mut self) {
         fn reset<E: Engine>(slot: &mut Slot<E>) {
@@ -111,7 +106,7 @@ impl Upscaler {
                         _ if wanted == Backend::Sgsr2 => "FSR3.1-GPU (SGSR2 fallback)",
                         _ => "FSR3.1-GPU (fallback)",
                     };
-                    return Outcome { active: true, upscaled: true, tag, reason: why.unwrap_or(done.how.into()), gpu_us: done.gpu_us, frames: done.frames, ..Default::default() };
+                    return Outcome { active: true, tag, reason: why.unwrap_or(done.how.into()), gpu_us: done.gpu_us, frames: done.frames, ..Default::default() };
                 }
                 // what kept the one that was asked for from working says the most
                 Err(reason) => why = why.or(Some(reason)),
