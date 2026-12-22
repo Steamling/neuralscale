@@ -1,7 +1,7 @@
 //! FSR 3.1's temporal upscaler, in three compute passes: prepare (dilate the motion vectors),
 //! accumulate (blend with the history at the output size) and RCAS (sharpen).
 
-use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Pass, Timer, Use, Views, SLOTS, STORAGE, TEXTURE};
+use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Old, Pass, Timer, Use, Views, SLOTS, STORAGE, TEXTURE};
 use crate::inputs::{hand_over, Done, Inputs, Job, Params, Reason, Samplers, Steady};
 use crate::upscaler::Engine;
 use crate::say;
@@ -37,6 +37,10 @@ pub struct Fsr3 {
     steady: Steady,
     reset: bool,
     frames: u64,
+    /// The slots whose sets still name the images from before the size changed. Only a slot's own
+    /// turn is a safe time to change that.
+    stale: [bool; SLOTS],
+    old: Old<(Option<Small>, Option<Large>)>,
     gpu: Arc<Gpu>,
 }
 
@@ -65,6 +69,8 @@ impl Fsr3 {
             steady: Steady::default(),
             reset: true,
             frames: 0,
+            stale: [false; SLOTS],
+            old: Old::default(),
             gpu: gpu.clone(),
         })
     }
@@ -76,37 +82,42 @@ impl Fsr3 {
         if small_fits && large_fits {
             return Some(());
         }
-        let _ = unsafe { self.gpu.dev.device_wait_idle() };
+        let small = if small_fits { None } else { self.small.take() };
+        let large = if large_fits { None } else { self.large.take() };
+        self.old.keep(self.frames, Some((small, large)));
+        self.stale = [true; SLOTS];
         let gpu = &self.gpu;
         let hdr = vk::Format::R16G16B16A16_SFLOAT;
         let kept = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_DST;
         if !small_fits {
-            self.small = None;
             let make = |format| Image::new(gpu, render.0, render.1, format, kept);
             self.small = Some(Small { motion: make(vk::Format::R16G16_SFLOAT)?, locks: make(hdr)? });
         }
         if !large_fits {
-            self.large = None;
             let make = |usage| Image::new(gpu, output.0, output.1, hdr, usage);
             self.large = Some(Large { history: [make(kept)?, make(kept)?], out: make(vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_SRC)? });
             // The history is at the output size, so it survives a game changing its render size.
             self.reset = true;
         }
-
-        let (small, large) = (self.small.as_ref()?, self.large.as_ref()?);
-        let exact = self.samplers.exact.raw;
-        for (slot, [prepare, accumulate, rcas]) in self.sets.into_iter().enumerate() {
-            let now = slot % 2;
-            bind(gpu, &[(prepare, 3, Bind::Storage(small.motion.view())), (prepare, 4, Bind::Storage(small.locks.view()))]);
-            bind(gpu, &[
-                (accumulate, 1, Bind::Texture(exact, small.motion.view())),
-                (accumulate, 2, Bind::Texture(exact, small.locks.view())),
-                (accumulate, 3, Bind::Texture(self.samplers.smooth.raw, large.history[now ^ 1].view())),
-                (accumulate, 4, Bind::Storage(large.history[now].view())),
-            ]);
-            bind(gpu, &[(rcas, 0, Bind::Texture(exact, large.history[now].view())), (rcas, 1, Bind::Storage(large.out.view()))]);
-        }
         say!(INFO, "FSR 3.1: {}x{} to {}x{}", render.0, render.1, output.0, output.1);
+        Some(())
+    }
+
+    /// Has a slot's sets name our own images.
+    fn bind_ours(&self, slot: usize) -> Option<()> {
+        let (small, large) = (self.small.as_ref()?, self.large.as_ref()?);
+        let ([prepare, accumulate, rcas], now) = (self.sets[slot], slot % 2);
+        let (exact, smooth) = (self.samplers.exact.raw, self.samplers.smooth.raw);
+        bind(&self.gpu, &[
+            (prepare, 3, Bind::Storage(small.motion.view())),
+            (prepare, 4, Bind::Storage(small.locks.view())),
+            (accumulate, 1, Bind::Texture(exact, small.motion.view())),
+            (accumulate, 2, Bind::Texture(exact, small.locks.view())),
+            (accumulate, 3, Bind::Texture(smooth, large.history[now ^ 1].view())),
+            (accumulate, 4, Bind::Storage(large.history[now].view())),
+            (rcas, 0, Bind::Texture(exact, large.history[now].view())),
+            (rcas, 1, Bind::Storage(large.out.view())),
+        ]);
         Some(())
     }
 }
@@ -125,10 +136,14 @@ impl Engine for Fsr3 {
         let render = job.render_size().ok_or("fsr3_empty_frame")?;
         self.resize(render, (job.out_w, job.out_h)).ok_or("fsr3_alloc_failed")?;
         let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("fsr3_view_failed")?;
+        let slot = self.frames as usize % SLOTS;
+        self.old.tidy(self.frames);
+        if std::mem::take(&mut self.stale[slot]) {
+            self.bind_ours(slot);
+        }
         let (Some(small), Some(large)) = (&mut self.small, &mut self.large) else { return Err("fsr3_alloc_failed".into()) };
         let cmd = Commands { gpu: &self.gpu, raw };
 
-        let slot = self.frames as usize % SLOTS;
         let now = slot % 2;
         let before = now ^ 1;
         cmd.clear_if_fresh(&mut self.empty);

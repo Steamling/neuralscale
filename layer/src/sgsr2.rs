@@ -2,7 +2,7 @@
 //! convert (dilate the motion vectors, pack the color), activate (find what can't be trusted
 //! from the history) and upscale. FSR's RCAS follows if the user wants it sharper.
 
-use crate::gpu::{bind, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Image, Pass, Timer, Use, Views, SLOTS, STORAGE, TEXTURE, UNIFORM};
+use crate::gpu::{bind, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Image, Old, Pass, Timer, Use, Views, SLOTS, STORAGE, TEXTURE, UNIFORM};
 use crate::inputs::{hand_over, Done, Inputs, Job, Params, Reason, Samplers, Steady};
 use crate::upscaler::Engine;
 use crate::say;
@@ -73,6 +73,10 @@ pub struct Sgsr2 {
     steady: Steady,
     reset: bool,
     frames: u64,
+    /// The slots whose sets still name the images from before the size changed. Only a slot's own
+    /// turn is a safe time to change that.
+    stale: [bool; SLOTS],
+    old: Old<(Option<Small>, Option<Large>)>,
     gpu: Arc<Gpu>,
 }
 
@@ -108,6 +112,8 @@ impl Sgsr2 {
             steady: Steady::default(),
             reset: true,
             frames: 0,
+            stale: [false; SLOTS],
+            old: Old::default(),
             gpu: gpu.clone(),
         })
     }
@@ -119,53 +125,57 @@ impl Sgsr2 {
         if small_fits && large_fits {
             return Some(());
         }
-        let _ = unsafe { self.gpu.dev.device_wait_idle() };
+        let small = if small_fits { None } else { self.small.take() };
+        let large = if large_fits { None } else { self.large.take() };
+        self.old.keep(self.frames, Some((small, large)));
+        self.stale = [true; SLOTS];
         let gpu = &self.gpu;
         let (packed, hdr) = (vk::Format::R32_UINT, vk::Format::R16G16B16A16_SFLOAT);
         type U = vk::ImageUsageFlags;
         let kept = U::SAMPLED | U::STORAGE | U::TRANSFER_DST;
         if !small_fits {
-            self.small = None;
             let make = |format| Image::new(gpu, render.0, render.1, format, kept);
             self.small = Some(Small { packed: make(packed)?, motion: make(hdr)?, trust: make(hdr)?, luma: [make(packed)?, make(packed)?] });
         }
         if !large_fits {
-            self.large = None;
             let make = |usage| Image::new(gpu, output.0, output.1, hdr, usage);
             self.large = Some(Large { history: [make(kept)?, make(kept)?], scene: make(kept | U::TRANSFER_SRC)?, sharp: make(U::STORAGE | U::TRANSFER_SRC)? });
         }
         self.reset = true;
 
+        say!(INFO, "SGSR 2: {}x{} to {}x{}", render.0, render.1, output.0, output.1);
+        Some(())
+    }
+
+    /// Has a slot's sets name our own images.
+    fn bind_ours(&self, slot: usize) -> Option<()> {
         let (small, large) = (self.small.as_ref()?, self.large.as_ref()?);
         let exact = |i: &Image| Bind::Texture(self.samplers.exact.raw, i.view());
         let smooth = |i: &Image| Bind::Texture(self.samplers.smooth.raw, i.view());
         let storage = |i: &Image| Bind::Storage(i.view());
-        for (slot, [convert, activate, upscale]) in self.sets.into_iter().enumerate() {
-            let now = slot % 2;
-            let before = now ^ 1;
-            let settings = || Bind::Uniform(self.settings[slot].part(0, size_of::<Settings>() as u64));
-            bind(gpu, &[(convert, 0, settings()), (convert, 6, storage(&small.packed)), (convert, 7, storage(&small.motion))]);
-            bind(gpu, &[
-                (activate, 0, settings()),
-                (activate, 1, exact(&small.luma[before])),
-                (activate, 2, exact(&small.motion)),
-                (activate, 3, exact(&small.packed)),
-                (activate, 4, storage(&small.trust)),
-                (activate, 5, storage(&small.luma[now])),
-            ]);
-            bind(gpu, &[
-                (upscale, 0, settings()),
-                (upscale, 1, smooth(&large.history[before])),
-                (upscale, 2, smooth(&small.trust)),
-                (upscale, 3, exact(&small.packed)),
-                (upscale, 4, storage(&large.history[now])),
-                (upscale, 5, storage(&large.scene)),
-            ]);
-            if let Some(s) = &self.sharpen {
-                bind(gpu, &[(s.sets[slot], 0, exact(&large.scene)), (s.sets[slot], 1, storage(&large.sharp))]);
-            }
+        let ([convert, activate, upscale], now) = (self.sets[slot], slot % 2);
+        let before = now ^ 1;
+        let settings = || Bind::Uniform(self.settings[slot].part(0, size_of::<Settings>() as u64));
+        bind(&self.gpu, &[(convert, 0, settings()), (convert, 6, storage(&small.packed)), (convert, 7, storage(&small.motion))]);
+        bind(&self.gpu, &[
+            (activate, 0, settings()),
+            (activate, 1, exact(&small.luma[before])),
+            (activate, 2, exact(&small.motion)),
+            (activate, 3, exact(&small.packed)),
+            (activate, 4, storage(&small.trust)),
+            (activate, 5, storage(&small.luma[now])),
+        ]);
+        bind(&self.gpu, &[
+            (upscale, 0, settings()),
+            (upscale, 1, smooth(&large.history[before])),
+            (upscale, 2, smooth(&small.trust)),
+            (upscale, 3, exact(&small.packed)),
+            (upscale, 4, storage(&large.history[now])),
+            (upscale, 5, storage(&large.scene)),
+        ]);
+        if let Some(s) = &self.sharpen {
+            bind(&self.gpu, &[(s.sets[slot], 0, exact(&large.scene)), (s.sets[slot], 1, storage(&large.sharp))]);
         }
-        say!(INFO, "SGSR 2: {}x{} to {}x{}", render.0, render.1, output.0, output.1);
         Some(())
     }
 }
@@ -184,10 +194,14 @@ impl Engine for Sgsr2 {
         let render = job.render_size().ok_or("sgsr2_empty_frame")?;
         self.resize(render, (job.out_w, job.out_h)).ok_or("sgsr2_alloc_failed")?;
         let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("sgsr2_view_failed")?;
+        let slot = self.frames as usize % SLOTS;
+        self.old.tidy(self.frames);
+        if std::mem::take(&mut self.stale[slot]) {
+            self.bind_ours(slot);
+        }
         let (Some(small), Some(large)) = (&mut self.small, &mut self.large) else { return Err("sgsr2_alloc_failed".into()) };
         let cmd = Commands { gpu: &self.gpu, raw };
 
-        let slot = self.frames as usize % SLOTS;
         let now = slot % 2;
         let before = now ^ 1;
         cmd.clear_if_fresh(&mut self.empty);
