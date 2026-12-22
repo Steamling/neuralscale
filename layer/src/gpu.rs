@@ -381,11 +381,11 @@ impl Use {
     /// Cleared or copied into, between passes that read and write it.
     pub const CLEAR: Self = Self::new(vk::ImageLayout::GENERAL, vk::PipelineStageFlags::TRANSFER, vk::AccessFlags::TRANSFER_WRITE);
     pub const COPY_WITHIN: Self = Self::new(vk::ImageLayout::GENERAL, vk::PipelineStageFlags::TRANSFER, COPY_ANY);
-    /// Written by a shader or cleared, whichever came last.
-    pub const SHADED_OR_CLEARED: Self = Self::new(
+    /// Used by a shader or cleared, whichever came last.
+    pub const SHADER_OR_CLEAR: Self = Self::new(
         vk::ImageLayout::GENERAL,
         vk::PipelineStageFlags::from_raw(Self::SHADER.stage.as_raw() | Self::CLEAR.stage.as_raw()),
-        vk::AccessFlags::from_raw(Self::WRITE.access.as_raw() | Self::CLEAR.access.as_raw()),
+        vk::AccessFlags::from_raw(Self::SHADER.access.as_raw() | Self::CLEAR.access.as_raw()),
     );
     pub const COPY_FROM: Self = Self::new(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::PipelineStageFlags::TRANSFER, vk::AccessFlags::TRANSFER_READ);
     pub const COPY_TO: Self = Self::new(vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::PipelineStageFlags::TRANSFER, vk::AccessFlags::TRANSFER_WRITE);

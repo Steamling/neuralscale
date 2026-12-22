@@ -229,9 +229,10 @@ impl<N: Network> Fsr4<N> {
         if let Some(given) = job.exposure.known().filter(|_| !forced) {
             let layout = job.frame.exposure.layout_or(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
             cmd.change(given.image, Use::game_wrote(layout), Use::COPY_FROM);
+            cmd.change(ours.raw(), Use::SHADER_OR_CLEAR, Use::COPY_WITHIN);
             if !reset {
-                cmd.change(ours.raw(), Use::SHADED_OR_CLEARED, Use::COPY_WITHIN);
                 cmd.copy_pixel(ours, 0, 1);
+                cmd.change(ours.raw(), Use::COPY_WITHIN, Use::COPY_WITHIN);
             }
             cmd.copy(given.image, Rect::of(1, 1), ours.raw(), vk::ImageLayout::GENERAL, Rect::of(if reset { 2 } else { 1 }, 1));
             cmd.change(given.image, Use::COPY_FROM, Use::game(layout));
@@ -242,6 +243,7 @@ impl<N: Network> Fsr4<N> {
         let own_value = pre_exposure(job.frame).is_some_and(|e| (e - 1.0).abs() > 1e-3);
         let measure = forced || (job.flag(proto::FLAG_HDR) && !own_value);
         if !measure && self.exposed {
+            cmd.change(ours.raw(), Use::SHADER_OR_CLEAR, Use::CLEAR);
             cmd.fill_image(ours, Use::CLEAR, 1.0);
             cmd.wait(Use::CLEAR, Use::READ);
         }
