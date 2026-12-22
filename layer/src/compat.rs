@@ -2,6 +2,7 @@
 
 use crate::fsr3::Fsr3;
 use crate::fsr4::{Fsr4, Network};
+use crate::fsr4_full::Full;
 use crate::fsr4_lite::Lite;
 use crate::gpu::{Gpu, Has};
 use crate::inputs::{Done, Job, Picture, Reason};
@@ -112,7 +113,7 @@ exports!(Sgsr2, wl_sgsr2_gpu_create, wl_sgsr2_gpu_destroy, wl_sgsr2_gpu_reset, w
 exports!(Fsr3, wl_fsr3_gpu_create, wl_fsr3_gpu_destroy, wl_fsr3_gpu_reset, wl_fsr3_gpu_is_ready, wl_fsr3_gpu_dispatch);
 
 macro_rules! fsr4_exports {
-    ($ty:ty, $create:ident, $destroy:ident, $reset:ident, $events:ident, $ready:ident, $npu_ready:ident, $npu_state:ident, $why:ident, $dispatch:ident) => {
+    ($ty:ty, $create:ident, $destroy:ident, $reset:ident, $events:ident, $ready:ident, $npu_ready:ident, $npu_state:ident, $why:ident) => {
         #[no_mangle]
         pub unsafe extern "C" fn $create(d: *const Dispatch, dir: *const c_char, _power: *const c_char) -> *mut Fsr4Box<$ty> { fsr4_create(d, dir) }
         #[no_mangle]
@@ -158,17 +159,25 @@ unsafe fn fsr4_dispatch<N: Network>(
     finish(done, out.1, out.3, out.4)
 }
 
-#[no_mangle]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn wl_fsr412_lite_dispatch(
-    g: *mut Fsr4Box<Lite>, cb: vk::CommandBuffer, frame: *const Frame,
-    color: vk::Image, color_format: vk::Format, _cw: u32, _ch: u32, depth: vk::Image, depth_format: vk::Format,
-    motion: vk::Image, motion_format: vk::Format, exposure: vk::Image, exposure_format: vk::Format,
-    output: vk::Image, output_format: vk::Format, usage: vk::ImageUsageFlags, out_w: u32, out_h: u32, _npu: i32, _sync: i32, _sharpness: f32,
-    out_npu: *mut i32, out_us: *mut u32, out_htp: *mut u32, out_frames: *mut u64, out_reason: *mut *const c_char,
-) -> i32 {
-    let p = |image, format| Picture { image, format };
-    fsr4_dispatch(g, cb, frame, p(color, color_format), p(depth, depth_format), p(motion, motion_format), p(exposure, exposure_format), p(output, output_format), usage, out_w, out_h, (out_npu, out_us, out_htp, out_frames, out_reason))
+fsr4_exports!(Lite, wl_fsr412_lite_create, wl_fsr412_lite_destroy, wl_fsr412_lite_reset, wl_fsr412_lite_release_sync_events, wl_fsr412_lite_is_gpu_ready, wl_fsr412_lite_is_npu_ready, wl_fsr412_lite_npu_state, wl_fsr412_lite_fail_reason);
+fsr4_exports!(Full, wl_fsr411_full_gpu_create, wl_fsr411_full_gpu_destroy, wl_fsr411_full_gpu_reset, wl_fsr411_full_gpu_release_sync_events, wl_fsr411_full_gpu_is_ready, wl_fsr411_full_gpu_is_npu_ready, wl_fsr411_full_gpu_npu_state, wl_fsr411_full_gpu_fail_reason);
+
+macro_rules! fsr4_dispatch {
+    ($name:ident, $ty:ty $(, $unused:ident)*) => {
+        #[no_mangle]
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe extern "C" fn $name(
+            g: *mut Fsr4Box<$ty>, cb: vk::CommandBuffer, frame: *const Frame,
+            color: vk::Image, color_format: vk::Format, $($unused: u32,)* depth: vk::Image, depth_format: vk::Format,
+            motion: vk::Image, motion_format: vk::Format, exposure: vk::Image, exposure_format: vk::Format,
+            output: vk::Image, output_format: vk::Format, usage: vk::ImageUsageFlags, out_w: u32, out_h: u32, _npu: i32, _sync: i32, _sharpness: f32,
+            out_npu: *mut i32, out_us: *mut u32, out_htp: *mut u32, out_frames: *mut u64, out_reason: *mut *const c_char,
+        ) -> i32 {
+            let p = |image, format| Picture { image, format };
+            fsr4_dispatch(g, cb, frame, p(color, color_format), p(depth, depth_format), p(motion, motion_format), p(exposure, exposure_format), p(output, output_format), usage, out_w, out_h, (out_npu, out_us, out_htp, out_frames, out_reason))
+        }
+    };
 }
 
-fsr4_exports!(Lite, wl_fsr412_lite_create, wl_fsr412_lite_destroy, wl_fsr412_lite_reset, wl_fsr412_lite_release_sync_events, wl_fsr412_lite_is_gpu_ready, wl_fsr412_lite_is_npu_ready, wl_fsr412_lite_npu_state, wl_fsr412_lite_fail_reason, _unused_lite);
+fsr4_dispatch!(wl_fsr412_lite_dispatch, Lite, _cw, _ch);
+fsr4_dispatch!(wl_fsr411_full_gpu_dispatch, Full);

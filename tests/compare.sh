@@ -38,7 +38,7 @@ check() {
     run old "$@"; [ -n "${CACHE:-}" ] && { mkdir -p "${c}"; cp "${w}"/old/{calls,pictures,status,log} "${c}/" 2>/dev/null; }; fi
   run new "$@"
   local wrong=()
-  for f in calls pictures status; do cmp -s "${w}/old/${f}" "${w}/new/${f}" || wrong+=("${f}"); done
+  for f in ${ONLY:-calls pictures status}; do cmp -s "${w}/old/${f}" "${w}/new/${f}" || wrong+=("${f}"); done
   if [ ${#wrong[@]} -gt 0 ]; then
     echo "DIFFERENT ${name}: ${wrong[*]}"; bad=$((bad + 1))
     for f in "${wrong[@]}"; do diff "${w}/old/${f}" "${w}/new/${f}" | head -"${LINES_SHOWN:-6}" | cut -c1-240; done; return
@@ -46,14 +46,11 @@ check() {
   good=$((good + 1)); echo "same  ${name}: $(wc -l < "${w}/new/calls") calls, $(grep -c '^frame' "${w}/new/pictures") pictures, $(sed -n 's/^backend_tag=//p' "${w}/new/status")"
 }
 for b in "${backends[@]}"; do
-  # lavapipe can't run FSR 4.1 Full past its first frame, so its later frames are only recorded
-  many=(); [ "${b}" = fsr4_1_full_gpu ] && many=(REPLAY_DRY=1)
-  for s in perf quality displaymv masks resize ultra native; do check "${b}" "${s}" 5 "${many[@]}"; done
-  check "${b}" quality 3 WINLATOR_FSR4_SHARPNESS=0 WINLATOR_FSR4_NONLINEAR_COLOR=pq "${many[@]}"
-  check "${b}" perf 3 WINLATOR_FSR4_SHARPNESS=1 WINLATOR_FSR4_NONLINEAR_COLOR=srgb WINLATOR_FSR4_FORCE_AUTO_EXPOSURE=1 "${many[@]}"
-  check "${b}" displaymv 3 WINLATOR_FSR4_DISABLE_DISPLAY_RES_MV=1 "${many[@]}"
+  for s in perf quality displaymv masks resize ultra native; do check "${b}" "${s}" 5; done
+  check "${b}" quality 3 WINLATOR_FSR4_SHARPNESS=0 WINLATOR_FSR4_NONLINEAR_COLOR=pq
+  check "${b}" perf 3 WINLATOR_FSR4_SHARPNESS=1 WINLATOR_FSR4_NONLINEAR_COLOR=srgb WINLATOR_FSR4_FORCE_AUTO_EXPOSURE=1
+  check "${b}" displaymv 3 WINLATOR_FSR4_DISABLE_DISPLAY_RES_MV=1
   case "${b}" in
-    fsr4_1_full_gpu) for s in hd hdquality hddisplaymv qhd; do check "${b}" "${s}" 4 REPLAY_DRY=1; check "${b}" "${s}" 1; done; check "${b}" perf 1 ;;
     fsr4*) for s in hd hdquality hddisplaymv qhd; do check "${b}" "${s}" 3; done ;;
   esac
 done
