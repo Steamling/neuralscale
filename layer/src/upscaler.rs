@@ -2,7 +2,6 @@
 
 use crate::fsr3::Fsr3;
 use crate::fsr4::Fsr4;
-use crate::fsr4_full::Full;
 use crate::fsr4_lite::Lite;
 use crate::fsr4_npu::LiteNpu;
 use crate::gpu::{Commands, Gpu, Rect, Use, Views};
@@ -45,7 +44,6 @@ pub struct Upscaler {
     sgsr2: Slot<Sgsr2>,
     lite: Slot<Fsr4<Lite>>,
     lite_npu: Slot<Fsr4<LiteNpu>>,
-    full: Slot<Fsr4<Full>>,
     last: Option<Backend>,
     assets: PathBuf,
     gpu: Arc<Gpu>,
@@ -53,7 +51,7 @@ pub struct Upscaler {
 
 impl Upscaler {
     pub fn new(gpu: Arc<Gpu>, assets: PathBuf) -> Self {
-        Self { views: Views::default(), fsr3: None, sgsr2: None, lite: None, lite_npu: None, full: None, last: None, assets, gpu }
+        Self { views: Views::default(), fsr3: None, sgsr2: None, lite: None, lite_npu: None, last: None, assets, gpu }
     }
 
     fn reset(&mut self) {
@@ -66,7 +64,6 @@ impl Upscaler {
         reset(&mut self.sgsr2);
         reset(&mut self.lite);
         reset(&mut self.lite_npu);
-        reset(&mut self.full);
     }
 
     fn attempt(&mut self, backend: Backend, commands: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
@@ -82,7 +79,6 @@ impl Upscaler {
             Backend::Sgsr2 => attempt(&mut self.sgsr2, gpu, assets, views, commands, job),
             Backend::Lite => attempt(&mut self.lite, gpu, assets, views, commands, job),
             Backend::LiteNpu => attempt(&mut self.lite_npu, gpu, assets, views, commands, job),
-            Backend::Full => attempt(&mut self.full, gpu, assets, views, commands, job),
         }
     }
 
@@ -98,7 +94,6 @@ impl Upscaler {
             self.reset();
         }
         let order: &[Backend] = match wanted {
-            Backend::Full => &[wanted, Backend::Lite, Backend::Fsr3],
             Backend::Fsr3 | Backend::Auto => &[Backend::Fsr3],
             _ => &[wanted, Backend::Fsr3],
         };
@@ -111,7 +106,6 @@ impl Upscaler {
                         // until the NPU is ready, or when it won't work, the GPU does it all
                         (true, Backend::LiteNpu) if !npu => Backend::Lite.tag(),
                         (true, _) => wanted.tag(),
-                        (_, Backend::Lite) => Backend::Lite.tag(),
                         _ if wanted == Backend::Sgsr2 => "FSR3.1-GPU (SGSR2 fallback)",
                         _ => "FSR3.1-GPU (fallback)",
                     };

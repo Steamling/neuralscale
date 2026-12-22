@@ -4,7 +4,6 @@
 mod features;
 mod fsr3;
 mod fsr4;
-mod fsr4_full;
 mod fsr4_lite;
 mod fsr4_npu;
 mod gpu;

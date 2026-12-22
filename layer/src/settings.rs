@@ -13,20 +13,18 @@ pub enum Backend {
     Sgsr2,
     Lite,
     LiteNpu,
-    Full,
 }
 
 use Backend::*;
 
 /// Every backend by the name it has in the settings, and the name the status file and
 /// Governor show.
-const BACKENDS: [(Backend, &str, &str); 6] = [
+const BACKENDS: [(Backend, &str, &str); 5] = [
     (Auto, "auto", "Auto"),
     (Fsr3, "fsr3", "FSR3.1-GPU"),
     (Sgsr2, "sgsr2", "SGSR2-Adreno"),
     (Lite, "fsr4_1_lite_gpu", "FSR4.1-Lite-GPU"),
     (LiteNpu, "fsr4_1_lite_npu", "FSR4.1-Lite-NPU"),
-    (Full, "fsr4_1_full_gpu", "FSR4.1-Full-GPU"),
 ];
 
 impl Backend {
@@ -122,10 +120,10 @@ mod tests {
     #[test]
     fn control_file() {
         let mut live = Live { enabled: true, backend: Auto, sharpness: 0.55 };
-        live.read("enabled=1\nbackend=fsr4_1_full_gpu\nsharpness=0.25\nsource=launch-options\n");
-        assert_eq!(live, Live { enabled: true, backend: Full, sharpness: 0.25 });
+        live.read("enabled=1\nbackend=fsr4_1_lite_gpu\nsharpness=0.25\nsource=launch-options\n");
+        assert_eq!(live, Live { enabled: true, backend: Lite, sharpness: 0.25 });
         live.read("enabled=0\nsharpness=7\n");
-        assert_eq!(live, Live { enabled: false, backend: Full, sharpness: 1.0 });
+        assert_eq!(live, Live { enabled: false, backend: Lite, sharpness: 1.0 });
         live.read("backend=something new\nnonsense");
         assert_eq!(live.backend, Auto);
     }

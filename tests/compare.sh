@@ -4,13 +4,13 @@
 #
 #   compare.sh OLD.so NEW.so [BACKEND...]
 #
-# Needs cargo and a Vulkan driver. Mesa's lavapipe will do: VK_DRIVER_FILES=.../lvp_icd.json, but
-# one of the FSR 4 networks takes it minutes. With KEEP=1 the pictures stay in the folder it prints.
+# Needs cargo and a Vulkan driver. Mesa's lavapipe will do: VK_DRIVER_FILES=.../lvp_icd.json. With
+# KEEP=1 the pictures stay in the folder it prints.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 [ $# -ge 2 ] || { sed -n '2,/^set/s/^# \{0,1\}//p' "$0" | sed '$d'; exit 2; }
 old="$(realpath "$1")" new="$(realpath "$2")"; shift 2
-backends=("$@"); [ $# -gt 0 ] || backends=(sgsr2 fsr3 fsr4_1_lite_gpu fsr4_1_full_gpu)
+backends=("$@"); [ $# -gt 0 ] || backends=(sgsr2 fsr3 fsr4_1_lite_gpu)
 w="$(mktemp -d)"; [ "${KEEP:-0}" = 1 ] && echo "in ${w}" || trap 'rm -rf "${w}"' EXIT
 replay="$(cd "${here}/.." && cargo build -q --release -p neuralscale-replay --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p')"
 [ -x "${replay}" ] || exit 1
@@ -41,7 +41,7 @@ for b in "${backends[@]}"; do
   check "${b}" quality 3 NEURALSCALE_SHARPNESS=0 NEURALSCALE_COLOR=pq
   check "${b}" perf 3 NEURALSCALE_SHARPNESS=100 NEURALSCALE_COLOR=srgb NEURALSCALE_AUTO_EXPOSURE=1
   check "${b}" displaymv 3 NEURALSCALE_NO_DISPLAY_MV=1
-  # FSR 4 has a network for each output size
+  # FSR 4 always makes a 1080p picture, so what happens at that size and at others is worth a look
   [[ "${b}" != fsr4* ]] || for s in hd hdquality hddisplaymv qhd; do check "${b}" "${s}" 3; done
 done
 echo "${good} the same, ${bad} different"

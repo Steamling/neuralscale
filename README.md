@@ -23,12 +23,12 @@ place of that library:
 |---|---|---|
 | FSR 3.1 | Follows AMD's FSR 3.1, without machine learning. Fast, and works everywhere | `fsr3` |
 | SGSR 2 | Qualcomm's own, made for Snapdragon | `sgsr2` |
-| FSR 4.1 Lite | AMD's machine-learning upscaler with a smaller network. Looks better, costs more | `fsr4_1_lite_gpu` |
-| FSR 4.1 Full | The same with the full network. Looks best, but at 41 ms a frame on the Retroid Pocket 6 it's too slow to play with | `fsr4_1_full_gpu` |
+| FSR 4.1 Lite | AMD's machine-learning upscaler, with a smaller network. Looks best, costs most | `fsr4_1_lite_gpu` |
 | FSR 4.1 Lite, NPU | FSR 4.1 Lite with its network on the NPU, so the GPU has more time for the game | `fsr4_1_lite_npu` |
 
-Both FSR 4.1 networks make a 1080p picture, which is then scaled to the screen. If one of them can't
-handle a game, FSR 3.1 takes over.
+FSR 4.1 Lite makes a 1080p picture, which is then scaled to the screen. If it can't handle a game,
+FSR 3.1 takes over. AMD's full network isn't here: it takes 41 ms a frame on the Retroid Pocket 6, too
+slow for any game.
 
 > [!NOTE]
 > The NPU needs Qualcomm's AI runtime (QNN). Its license doesn't let us include it, so you have to
@@ -42,7 +42,7 @@ handle a game, FSR 3.1 takes over.
 | `layer/` | The Vulkan layer, in Rust, and the FSR 3.1 and SGSR 2 shaders | GPL-3.0-or-later. SGSR 2: BSD-3-Clause (Qualcomm) |
 | `bridges/` | The DLL that games load, in Rust. One file does DLSS, FSR 2, 3 and 4, and XeSS | GPL-3.0-or-later |
 | `proto/` | What the DLL and the layer say to each other | GPL-3.0-or-later |
-| `assets/` | The compiled shaders, and the FSR 4.1 networks | FSR: MIT (AMD). SGSR 2: BSD-3-Clause (Qualcomm) |
+| `assets/` | The compiled shaders, and the FSR 4.1 Lite network | FSR: MIT (AMD). SGSR 2: BSD-3-Clause (Qualcomm) |
 | `tests/` | Test games, and stand-ins for a Vulkan driver and an NPU | GPL-3.0-or-later |
 
 ## Building
@@ -98,9 +98,9 @@ They don't need a real GPU: Mesa's software driver works too. Each script starts
 
 NeuralScale started as
 [Winlator-NeuralScale](https://github.com/michaelisomer-cyber/Winlator-NeuralScale) by
-michaelisomer-cyber (omer), who allowed it to be reused with credit. The shaders, the networks and
+michaelisomer-cyber (omer), who allowed it to be reused with credit. The shaders, the network and
 the way they're put to use come from there. The layer and the DLL have since been written again in
 Rust, for Linux.
 
-The FSR shaders and networks are from AMD's FidelityFX SDK, and SGSR 2 is from Qualcomm's Snapdragon
+The FSR shaders and network are from AMD's FidelityFX SDK, and SGSR 2 is from Qualcomm's Snapdragon
 Game Studios.

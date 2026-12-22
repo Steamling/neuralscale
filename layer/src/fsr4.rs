@@ -1,10 +1,9 @@
-//! What the two versions of FSR 4.1 have in common. Both are a small neural network, run as
-//! compute shaders, that always works at 1920x1080: a first pass (the prepass) lines the frame up
-//! with the last ones, the network decides how to blend them, and a last pass (the postpass) does
-//! it. For any other output size, the finished picture is scaled.
+//! What FSR 4.1 Lite does around its network. That's a small neural network, run as compute
+//! shaders, that always works at 1920x1080: a first pass (the prepass) lines the frame up with the
+//! last ones, the network decides how to blend them, and a last pass (the postpass) does it. For
+//! any other output size, the finished picture is scaled.
 //!
-//! The network itself, its weights and how its shaders are bound differ: see `fsr4_lite` and
-//! `fsr4_full`.
+//! The network runs on the GPU in `fsr4_lite`, or on the NPU in `fsr4_npu`.
 
 use crate::gpu::{Commands, Gpu, Image, Rect, Timer, Use, Views};
 use crate::inputs::{hand_over, pre_exposure, Done, Inputs, Job, Reason, Steady};
@@ -57,7 +56,7 @@ pub struct Meter {
 
 const _: () = assert!(size_of::<Settings>() == 104 && size_of::<Meter>() == 32);
 
-/// The images both networks work with. They stay in the general layout.
+/// The images the network works with. They stay in the general layout.
 pub struct Images {
     pub history: Image,
     /// The history, moved to where things are now.
