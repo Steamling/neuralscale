@@ -98,16 +98,14 @@ impl Network for Full {
         Self::build(gpu, &weights, sampler, &layout, passes).ok_or("411_buf_alloc".into()).inspect(|_| say!(INFO, "FSR 4.1 Full is ready"))
     }
 
+    fn prepare(&mut self, cmd: &Commands) { cmd.zero(&self.scratch); }
+
     fn run(&mut self, cmd: &Commands, images: &Images, shot: &Shot) -> &'static str {
         let slot = self.slot;
         self.slot = (slot + 1) % SLOTS;
         self.settings.write(slot * STRIDE, bytes(&shot.settings));
         self.settings.write(slot * STRIDE + METER_AT, bytes(&shot.meter));
         self.fill_in(slot, images, shot);
-
-        cmd.wait(Use::SHADER, Use::CLEAR);
-        cmd.zero(&self.scratch);
-        cmd.wait(Use::CLEAR, Use::SHADER);
 
         let mut sets = &self.sets[slot * SETS..][..SETS];
         let at = self.settings_at + (slot * STRIDE) as u64;
