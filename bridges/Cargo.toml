@@ -1,0 +1,14 @@
+[package]
+name = "neuralscale-bridge"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The DLL games load in place of NVIDIA's, AMD's or Intel's upscaler, which hands their frames to NeuralScale's layer"
+
+[lib]
+name = "neuralscale_bridge"
+crate-type = ["cdylib"]
+
+[dependencies]
+ash = { version = "0.38", default-features = false, features = ["std"] }
+neuralscale-proto = { path = "../proto" }

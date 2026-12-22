@@ -1,0 +1,757 @@
+#### layer: 1
+D3D12: init
+  memory of type 2
+= 1
+works 1, frame generation 0
+quality 0: 1 960x540, 960 to 1920, 64281600 bytes
+quality 1: 1 1128x634, 960 to 1920, 64281600 bytes
+quality 2: 1 1280x720, 960 to 1920, 64281600 bytes
+quality 3: 1 640x360, 640 to 1920, 64281600 bytes
+quality 4: 1 1476x830, 960 to 1920, 64281600 bytes
+quality 5: 1 1920x1080, 1920 to 1920, 64281600 bytes
+create = 1, with a number
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  end
+= 1
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  end
+= 1
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  end
+= 1
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  end
+= 1
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  end
+= 1
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  end
+= 1
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    960x540 to 1920x1080, flags 0xa3, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  end
+= 1
+release = 1
+any case: 0.250000
+empty: bad00005
+destroy = 1
+frame generation = bad00001
+shut down
+  1 left
+  0 left
+= 1
+VULKAN: init
+  memory of type 2
+= 1
+works 1, frame generation 0
+quality 0: 1 960x540, 960 to 1920, 64281600 bytes
+quality 1: 1 1128x634, 960 to 1920, 64281600 bytes
+quality 2: 1 1280x720, 960 to 1920, 64281600 bytes
+quality 3: 1 640x360, 640 to 1920, 64281600 bytes
+quality 4: 1 1476x830, 960 to 1920, 64281600 bytes
+quality 5: 1 1920x1080, 1920 to 1920, 64281600 bytes
+create = 1, with a number
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+= 1
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+= 1
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+= 1
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+= 1
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+= 1
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+= 1
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    960x540 to 1920x1080, flags 0xa3, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+= 1
+release = 1
+any case: 0.250000
+empty: bad00005
+destroy = 1
+frame generation = bad00001
+shut down
+  1 left
+  0 left
+= 1
+D3D11: init
+  memory of type 2
+= 1
+works 1, frame generation 0
+quality 0: 1 960x540, 960 to 1920, 64281600 bytes
+quality 1: 1 1128x634, 960 to 1920, 64281600 bytes
+quality 2: 1 1280x720, 960 to 1920, 64281600 bytes
+quality 3: 1 640x360, 640 to 1920, 64281600 bytes
+quality 4: 1 1476x830, 960 to 1920, 64281600 bytes
+quality 5: 1 1920x1080, 1920 to 1920, 64281600 bytes
+create = 1, with a number
+  a frame in c1
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+  a frame in c2
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+  a frame in c3
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+  a frame in c0
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+  wait
+  a frame in c1
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+  wait
+  a frame in c2
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+  wait
+  a frame in c3
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    960x540 to 1920x1080, flags 0xa3, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+release = 1
+any case: 0.250000
+empty: bad00005
+destroy = 1
+frame generation = bad00001
+shut down
+  wait
+  6 left
+  wait
+  5 left
+  wait
+  4 left
+  wait
+  3 left
+  2 left
+  1 left
+  0 left
+= 1
+left: 0 for DX12, 0 for DX11
+#### layer: 0
+D3D12: init
+  memory of type 2
+= 1
+works 1, frame generation 0
+quality 0: 1 960x540, 960 to 1920, 64281600 bytes
+quality 1: 1 1128x634, 960 to 1920, 64281600 bytes
+quality 2: 1 1280x720, 960 to 1920, 64281600 bytes
+quality 3: 1 640x360, 640 to 1920, 64281600 bytes
+quality 4: 1 1476x830, 960 to 1920, 64281600 bytes
+quality 5: 1 1920x1080, 1920 to 1920, 64281600 bytes
+create = 1, with a number
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  end
+= 1
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  end
+= 1
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  end
+= 1
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  end
+= 1
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  end
+= 1
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  end
+= 1
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 4 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 5 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 5 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 5 size 0x0 at 0,0
+    960x540 to 1920x1080, flags 0xa3, api 4, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 968,540 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  end
+= 1
+release = 1
+any case: 0.250000
+empty: bad00005
+destroy = 1
+frame generation = bad00001
+shut down
+  1 left
+  0 left
+= 1
+VULKAN: init
+  memory of type 2
+= 1
+works 1, frame generation 0
+quality 0: 1 960x540, 960 to 1920, 64281600 bytes
+quality 1: 1 1128x634, 960 to 1920, 64281600 bytes
+quality 2: 1 1280x720, 960 to 1920, 64281600 bytes
+quality 3: 1 640x360, 640 to 1920, 64281600 bytes
+quality 4: 1 1476x830, 960 to 1920, 64281600 bytes
+quality 5: 1 1920x1080, 1920 to 1920, 64281600 bytes
+create = 1, with a number
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+= 1
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+= 1
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+= 1
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+= 1
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+= 1
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+= 1
+  a frame in c0de
+    color a0 view 1a0 format 97 layout 5 size 1280x720 at 8,0
+    depth a1 view 1a1 format 126 layout 5 size 1280x720 at 0,0
+    motion a2 view 1a2 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 1a3 format 97 layout 1 size 1920x1080 at 0,4
+    reactive a4 view 1a4 format 9 layout 5 size 1280x720 at 0,0
+    exposure a5 view 1a5 format 100 layout 5 size 1x1 at 0,0
+    960x540 to 1920x1080, flags 0xa3, api 3, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 968,540 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+= 1
+release = 1
+any case: 0.250000
+empty: bad00005
+destroy = 1
+frame generation = bad00001
+shut down
+  1 left
+  0 left
+= 1
+D3D11: init
+  memory of type 2
+= 1
+works 1, frame generation 0
+quality 0: 1 960x540, 960 to 1920, 64281600 bytes
+quality 1: 1 1128x634, 960 to 1920, 64281600 bytes
+quality 2: 1 1280x720, 960 to 1920, 64281600 bytes
+quality 3: 1 640x360, 640 to 1920, 64281600 bytes
+quality 4: 1 1476x830, 960 to 1920, 64281600 bytes
+quality 5: 1 1920x1080, 1920 to 1920, 64281600 bytes
+create = 1, with a number
+  a frame in c1
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 1 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 1, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+  a frame in c2
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 1 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 1, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+  a frame in c3
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 1 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 1, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+  a frame in c0
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 1 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 1, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+  wait
+  a frame in c1
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 1 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 1, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+  wait
+  a frame in c2
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 1 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 1288,720 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 1, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+  wait
+  a frame in c3
+    color a0 view 0 format 97 layout 1 size 0x0 at 8,0
+    depth a1 view 0 format 126 layout 3 size 0x0 at 0,0
+    motion a2 view 0 format 83 layout 1 size 0x0 at 0,0
+    output a3 view 0 format 97 layout 1 size 0x0 at 0,4
+    reactive a4 view 0 format 9 layout 1 size 0x0 at 0,0
+    exposure a5 view 0 format 100 layout 1 size 0x0 at 0,0
+    960x540 to 1920x1080, flags 0xa3, api 11, quality 2
+    jitter 0.25 -0.125, motion x1280 x720, exposure 2, sharpness 0.5, view 0
+  barrier a0: stage 0x10000 to 0x1000, layout 1 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 8,0 to 968,540 into a3 0,4 to 1920,1084
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 1, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  flush
+  lock
+  submit 1 with 1 to queue 9e, fence true
+  unlock
+= 1
+release = 1
+any case: 0.250000
+empty: bad00005
+destroy = 1
+frame generation = bad00001
+shut down
+  wait
+  6 left
+  wait
+  5 left
+  wait
+  4 left
+  wait
+  3 left
+  2 left
+  1 left
+  0 left
+= 1
+left: 0 for DX12, 0 for DX11

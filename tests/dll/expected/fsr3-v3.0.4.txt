@@ -1,0 +1,218 @@
+#### layer: 1
+DX12: create
+  memory of type 2
+= 0
+shared = 0
+  type 2 format R32_UINT 1280x720x1 mips 1 usage 2 ReconstructedPrevNearestDepth
+  type 2 format R32_FLOAT 1280x720x1 mips 1 usage 2 DilatedDepth
+  type 2 format R16G16_FLOAT 1280x720x1 mips 1 usage 2 DilatedMotionVectors
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 1280x720 at 0,0
+    depth a1 view 0 format 126 layout 4 size 1280x720 at 0,0
+    motion a2 view 0 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 0 format 97 layout 1 size 1920x1080 at 0,0
+    reactive a4 view 0 format 9 layout 5 size 1280x720 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 8, quality 2
+    jitter 0.25 -0.125, motion x-1280 x-720, exposure 2, sharpness 0.5, view 1.5
+  end
+= 0
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 1280x720 at 0,0
+    depth a1 view 0 format 126 layout 4 size 1280x720 at 0,0
+    motion a2 view 0 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 0 format 97 layout 1 size 1920x1080 at 0,0
+    reactive a4 view 0 format 9 layout 5 size 1280x720 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 8, quality 2
+    jitter 0.25 -0.125, motion x-1280 x-720, exposure 2, sharpness 0.5, view 1.5
+  end
+= 0
+mask = 0
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 1280x720 at 0,0
+    depth a1 view 0 format 126 layout 4 size 1280x720 at 0,0
+    motion a2 view 0 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 0 format 97 layout 1 size 1920x1080 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 8, quality 2
+    jitter 0.25 -0.125, motion x-1280 x-720, exposure 2, sharpness 0.5, view 1.5
+  end
+= 0
+destroy
+  1 left
+  0 left
+= 0
+Vulkan: create
+  memory of type 2
+= 0
+shared = 0
+  type 2 format R32_UINT 1280x720x1 mips 1 usage 2 ReconstructedPrevNearestDepth
+  type 2 format R32_FLOAT 1280x720x1 mips 1 usage 2 DilatedDepth
+  type 2 format R16G16_FLOAT 1280x720x1 mips 1 usage 2 DilatedMotionVectors
+  a frame in c0de
+    color a0 view 0 format 0 layout 5 size 1280x720 at 0,0
+    depth a1 view 0 format 0 layout 5 size 1280x720 at 0,0
+    motion a2 view 0 format 0 layout 5 size 1280x720 at 0,0
+    output a3 view 0 format 0 layout 1 size 1920x1080 at 0,0
+    reactive a4 view 0 format 0 layout 5 size 1280x720 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 7, quality 2
+    jitter 0.25 -0.125, motion x-1280 x-720, exposure 2, sharpness 0.5, view 1.5
+= 0
+  a frame in c0de
+    color a0 view 0 format 0 layout 5 size 1280x720 at 0,0
+    depth a1 view 0 format 0 layout 5 size 1280x720 at 0,0
+    motion a2 view 0 format 0 layout 5 size 1280x720 at 0,0
+    output a3 view 0 format 0 layout 1 size 1920x1080 at 0,0
+    reactive a4 view 0 format 0 layout 5 size 1280x720 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 7, quality 2
+    jitter 0.25 -0.125, motion x-1280 x-720, exposure 2, sharpness 0.5, view 1.5
+= 0
+mask = 0
+  a frame in c0de
+    color a0 view 0 format 0 layout 5 size 1280x720 at 0,0
+    depth a1 view 0 format 0 layout 5 size 1280x720 at 0,0
+    motion a2 view 0 format 0 layout 5 size 1280x720 at 0,0
+    output a3 view 0 format 0 layout 1 size 1920x1080 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 7, quality 2
+    jitter 0.25 -0.125, motion x-1280 x-720, exposure 2, sharpness 0.5, view 1.5
+= 0
+destroy
+  1 left
+  0 left
+= 0
+mode 0: 0 1920x1080, 1.000000
+mode 1: 0 1280x720, 1.500000
+mode 2: 0 1129x635, 1.700000
+mode 3: 0 960x540, 2.000000
+mode 4: 0 640x360, 3.000000
+mode 5: 80000009 640x360, 0.000000
+jitter 0 of 18: 0.000000 -0.166667
+jitter 1 of 18: -0.250000 0.166667
+jitter 2 of 18: 0.250000 -0.388889
+null: 0 1
+left: 0 for DX12, 0 for DX11
+#### layer: 0
+DX12: create
+  memory of type 2
+= 0
+shared = 0
+  type 2 format R32_UINT 1280x720x1 mips 1 usage 2 ReconstructedPrevNearestDepth
+  type 2 format R32_FLOAT 1280x720x1 mips 1 usage 2 DilatedDepth
+  type 2 format R16G16_FLOAT 1280x720x1 mips 1 usage 2 DilatedMotionVectors
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 1280x720 at 0,0
+    depth a1 view 0 format 126 layout 4 size 1280x720 at 0,0
+    motion a2 view 0 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 0 format 97 layout 1 size 1920x1080 at 0,0
+    reactive a4 view 0 format 9 layout 5 size 1280x720 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 8, quality 2
+    jitter 0.25 -0.125, motion x-1280 x-720, exposure 2, sharpness 0.5, view 1.5
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 0,0 to 1280,720 into a3 0,0 to 1920,1080
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  end
+= 0
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 1280x720 at 0,0
+    depth a1 view 0 format 126 layout 4 size 1280x720 at 0,0
+    motion a2 view 0 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 0 format 97 layout 1 size 1920x1080 at 0,0
+    reactive a4 view 0 format 9 layout 5 size 1280x720 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 8, quality 2
+    jitter 0.25 -0.125, motion x-1280 x-720, exposure 2, sharpness 0.5, view 1.5
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 0,0 to 1280,720 into a3 0,0 to 1920,1080
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  end
+= 0
+mask = 0
+  begin
+  a frame in c0de
+    color a0 view 0 format 97 layout 5 size 1280x720 at 0,0
+    depth a1 view 0 format 126 layout 4 size 1280x720 at 0,0
+    motion a2 view 0 format 83 layout 5 size 1280x720 at 0,0
+    output a3 view 0 format 97 layout 1 size 1920x1080 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 8, quality 2
+    jitter 0.25 -0.125, motion x-1280 x-720, exposure 2, sharpness 0.5, view 1.5
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 0,0 to 1280,720 into a3 0,0 to 1920,1080
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+  end
+= 0
+destroy
+  1 left
+  0 left
+= 0
+Vulkan: create
+  memory of type 2
+= 0
+shared = 0
+  type 2 format R32_UINT 1280x720x1 mips 1 usage 2 ReconstructedPrevNearestDepth
+  type 2 format R32_FLOAT 1280x720x1 mips 1 usage 2 DilatedDepth
+  type 2 format R16G16_FLOAT 1280x720x1 mips 1 usage 2 DilatedMotionVectors
+  a frame in c0de
+    color a0 view 0 format 0 layout 5 size 1280x720 at 0,0
+    depth a1 view 0 format 0 layout 5 size 1280x720 at 0,0
+    motion a2 view 0 format 0 layout 5 size 1280x720 at 0,0
+    output a3 view 0 format 0 layout 1 size 1920x1080 at 0,0
+    reactive a4 view 0 format 0 layout 5 size 1280x720 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 7, quality 2
+    jitter 0.25 -0.125, motion x-1280 x-720, exposure 2, sharpness 0.5, view 1.5
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 0,0 to 1280,720 into a3 0,0 to 1920,1080
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+= 0
+  a frame in c0de
+    color a0 view 0 format 0 layout 5 size 1280x720 at 0,0
+    depth a1 view 0 format 0 layout 5 size 1280x720 at 0,0
+    motion a2 view 0 format 0 layout 5 size 1280x720 at 0,0
+    output a3 view 0 format 0 layout 1 size 1920x1080 at 0,0
+    reactive a4 view 0 format 0 layout 5 size 1280x720 at 0,0
+    1280x720 to 1920x1080, flags 0xa2, api 7, quality 2
+    jitter 0.25 -0.125, motion x-1280 x-720, exposure 2, sharpness 0.5, view 1.5
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 0,0 to 1280,720 into a3 0,0 to 1920,1080
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+= 0
+mask = 0
+  a frame in c0de
+    color a0 view 0 format 0 layout 5 size 1280x720 at 0,0
+    depth a1 view 0 format 0 layout 5 size 1280x720 at 0,0
+    motion a2 view 0 format 0 layout 5 size 1280x720 at 0,0
+    output a3 view 0 format 0 layout 1 size 1920x1080 at 0,0
+    1280x720 to 1920x1080, flags 0xa3, api 7, quality 2
+    jitter 0.25 -0.125, motion x-1280 x-720, exposure 2, sharpness 0.5, view 1.5
+  barrier a0: stage 0x10000 to 0x1000, layout 5 to 6, access 0x18000 to 0x800
+  barrier a3: stage 0x10000 to 0x1000, layout 1 to 7, access 0x18000 to 0x1000
+  stretch a0 0,0 to 1280,720 into a3 0,0 to 1920,1080
+  barrier a0: stage 0x1000 to 0x10000, layout 6 to 5, access 0x800 to 0x18000
+  barrier a3: stage 0x1000 to 0x10000, layout 7 to 1, access 0x1000 to 0x18000
+= 0
+destroy
+  1 left
+  0 left
+= 0
+mode 0: 0 1920x1080, 1.000000
+mode 1: 0 1280x720, 1.500000
+mode 2: 0 1129x635, 1.700000
+mode 3: 0 960x540, 2.000000
+mode 4: 0 640x360, 3.000000
+mode 5: 80000009 640x360, 0.000000
+jitter 0 of 18: 0.000000 -0.166667
+jitter 1 of 18: -0.250000 0.166667
+jitter 2 of 18: 0.250000 -0.388889
+null: 0 1
+left: 0 for DX12, 0 for DX11

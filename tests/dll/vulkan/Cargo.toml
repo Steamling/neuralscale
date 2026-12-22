@@ -1,0 +1,15 @@
+[package]
+name = "neuralscale-fake-vulkan"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+description = "A vulkan-1.dll for testing the bridge DLL, which prints what it's asked to do"
+
+[lib]
+name = "fake_vulkan"
+crate-type = ["cdylib"]
+
+[dependencies]
+ash = { version = "0.38", default-features = false, features = ["std"] }
+neuralscale-proto = { path = "../../../proto" }

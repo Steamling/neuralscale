@@ -34,6 +34,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "neuralscale-bridge"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "neuralscale-proto",
+]
+
+[[package]]
+name = "neuralscale-fake-vulkan"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "neuralscale-proto",
+]
+
+[[package]]
 name = "neuralscale-layer"
 version = "0.1.0"
 dependencies = [
