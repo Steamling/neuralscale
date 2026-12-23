@@ -90,9 +90,10 @@ impl<T> Old<T> {
 }
 
 /// Frames that can be on their way at once, each with descriptors and settings of its own: the GPU
-/// may still be reading the last ones. Games have three at most. It has to be even, since every
-/// second frame uses the other one of two images.
-pub const SLOTS: usize = 4;
+/// may still be reading the last ones. Games have three at most, and some upscale two pictures in
+/// each, for a split screen or a scope. It has to be even, since every second frame uses the other
+/// one of two images.
+pub const SLOTS: usize = 6;
 
 const COLOR: vk::ImageSubresourceRange = range(vk::ImageAspectFlags::COLOR);
 

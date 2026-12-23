@@ -93,8 +93,8 @@ impl Sgsr2 {
         layouts.extend(rcas.iter().flat_map(|r| [r.set(); SLOTS]));
         let each = |n: usize| (n * SLOTS) as u32;
         let (pool, sets) = descriptor_sets(gpu, each(4), &[(UNIFORM, each(3)), (TEXTURE, each(14)), (STORAGE, each(7))], &layouts)?;
-        let settings = || Buffer::shared(gpu, size_of::<Settings>() as u64, vk::BufferUsageFlags::UNIFORM_BUFFER);
-        let settings = [settings()?, settings()?, settings()?, settings()?];
+        let settings = |_| Buffer::shared(gpu, size_of::<Settings>() as u64, vk::BufferUsageFlags::UNIFORM_BUFFER);
+        let settings = (0..SLOTS).map(settings).collect::<Option<Vec<_>>>()?.try_into().ok()?;
         let empty = Image::new(gpu, 1, 1, vk::Format::R16G16_SFLOAT, vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST)?;
         Some(Self {
             timer: Timer::new(gpu),

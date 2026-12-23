@@ -213,7 +213,7 @@ unsafe fn mailbox_in(device: &ash::Device, memory_type: u32) -> Option<(vk::Buff
     None
 }
 
-/// How many Direct3D 11 frames can be on their way at once, the same as in the layer.
+/// How many Direct3D 11 frames can be on their way at once, never more than in the layer.
 const FRAMES: usize = 4;
 
 /// Direct3D 11 has no command lists to add to, so our work goes to its queue in our own command
