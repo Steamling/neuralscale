@@ -40,14 +40,27 @@ struct Chain {
     link: *mut Link,
 }
 
+/// Where the layer after us starts on the chain. Each one takes its own link off as it's called, so
+/// calling them a second time takes putting it back.
+pub struct Rest {
+    chain: *mut Chain,
+    link: *mut Link,
+}
+
+impl Rest {
+    /// # Safety
+    /// Only while the struct the chain is on is still there.
+    pub unsafe fn rewind(&self) { (*self.chain).link = self.link }
+}
+
 /// Takes our link off the chain, so the next layer finds its own.
-unsafe fn take_link(mut at: *mut Chain, kind: vk::StructureType) -> Option<&'static Link> {
+unsafe fn take_link(mut at: *mut Chain, kind: vk::StructureType) -> Option<(&'static Link, Rest)> {
     const LINK: i32 = 0;
     while let Some(c) = at.as_mut() {
         if c.kind == kind && c.function == LINK {
             let link = c.link.as_ref()?;
             c.link = link.next;
-            return Some(link);
+            return Some((link, Rest { chain: c, link: link.next }));
         }
         at = c.next;
     }
@@ -56,12 +69,12 @@ unsafe fn take_link(mut at: *mut Chain, kind: vk::StructureType) -> Option<&'sta
 
 /// How to reach the next layer.
 pub unsafe fn for_instance(info: &vk::InstanceCreateInfo) -> Option<vk::PFN_vkGetInstanceProcAddr> {
-    take_link(info.p_next as *mut Chain, vk::StructureType::LOADER_INSTANCE_CREATE_INFO).map(|l| l.instance_proc)
+    take_link(info.p_next as *mut Chain, vk::StructureType::LOADER_INSTANCE_CREATE_INFO).map(|(l, _)| l.instance_proc)
 }
 
-pub unsafe fn for_device(info: &vk::DeviceCreateInfo) -> Option<(vk::PFN_vkGetInstanceProcAddr, vk::PFN_vkGetDeviceProcAddr)> {
-    let link = take_link(info.p_next as *mut Chain, vk::StructureType::LOADER_DEVICE_CREATE_INFO)?;
-    Some((link.instance_proc, std::mem::transmute::<*const c_void, Option<vk::PFN_vkGetDeviceProcAddr>>(link.second)?))
+pub unsafe fn for_device(info: &vk::DeviceCreateInfo) -> Option<(vk::PFN_vkGetInstanceProcAddr, vk::PFN_vkGetDeviceProcAddr, Rest)> {
+    let (link, rest) = take_link(info.p_next as *mut Chain, vk::StructureType::LOADER_DEVICE_CREATE_INFO)?;
+    Some((link.instance_proc, std::mem::transmute::<*const c_void, Option<vk::PFN_vkGetDeviceProcAddr>>(link.second)?, rest))
 }
 
 /// Which instance or device something belongs to. An instance and its physical devices start with

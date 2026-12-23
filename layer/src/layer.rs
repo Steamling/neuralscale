@@ -195,7 +195,7 @@ unsafe extern "system" fn enumerate_device_extensions(physical: vk::PhysicalDevi
 
 unsafe extern "system" fn create_device(physical: vk::PhysicalDevice, info: *const vk::DeviceCreateInfo, allocator: *const vk::AllocationCallbacks, made: *mut vk::Device) -> vk::Result {
     let info = &*info;
-    let Some((next_instance, next)) = loader::for_device(info) else { return FAILED };
+    let Some((next_instance, next, chain)) = loader::for_device(info) else { return FAILED };
     let Some(instance) = instance_of(physical) else { return FAILED };
     let Some(create) = next_instance(instance.raw.handle(), c"vkCreateDevice".as_ptr()) else { return FAILED };
     let create = std::mem::transmute::<unsafe extern "system" fn(), vk::PFN_vkCreateDevice>(create);
@@ -211,6 +211,7 @@ unsafe extern "system" fn create_device(physical: vk::PhysicalDevice, info: *con
     if result != vk::Result::SUCCESS {
         // Better a game without FSR 4 than no game.
         say!(WARN, "the driver won't turn on what FSR 4 needs ({result:?})");
+        chain.rewind();
         let plain = vk::DeviceCreateInfo { enabled_extension_count: names.len() as u32, pp_enabled_extension_names: names.as_ptr(), ..*info };
         result = create(physical, &plain, allocator, made);
         has = Default::default();
