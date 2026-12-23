@@ -2,10 +2,11 @@
 //! the one that does the work is `cmd_update_buffer`, where the bridge DLLs ring the doorbell.
 
 use crate::features::Support;
+use crate::governor::Governor;
 use crate::gpu::Gpu;
 use crate::inputs::{Job, Picture};
 use crate::loader;
-use crate::settings::{self, Control};
+use crate::settings;
 use crate::status::Status;
 use crate::upscaler::{Outcome, Upscaler};
 use crate::{rdr2, say, spoof};
@@ -56,8 +57,16 @@ impl Candidate {
 /// Everything that's needed to upscale. One command buffer at a time gets it.
 struct Work {
     upscaler: Upscaler,
-    control: Control,
+    governor: Governor,
     status: Status,
+}
+
+impl Work {
+    fn show(&mut self, live: &settings::Live, frame: &Frame, done: &Outcome) {
+        if let Some(text) = self.status.text(live, frame, done) {
+            self.governor.show(text);
+        }
+    }
 }
 
 struct Device {
@@ -220,11 +229,9 @@ unsafe extern "system" fn create_device(physical: vk::PhysicalDevice, info: *con
     let driver = properties.device_name_as_c_str().unwrap_or(c"?").to_string_lossy().into_owned();
     say!(INFO, "on {driver}: {has:?}");
 
-    let mut control = Control::new();
-    let mut status = Status::new(driver);
-    let live = control.now();
-    status.write(&live, &Frame::default(), &Outcome { tag: live.backend.tag(), reason: "standby".into(), ..Default::default() });
-    let work = Work { upscaler: Upscaler::new(gpu, settings::fixed().assets.clone()), control, status };
+    let mut work = Work { upscaler: Upscaler::new(gpu, settings::fixed().assets.clone()), governor: Governor::new(), status: Status::new(driver) };
+    let live = work.governor.settings();
+    work.show(&live, &Frame::default(), &Outcome { tag: live.backend.tag(), reason: "standby".into(), ..Default::default() });
     put(&DEVICES, loader::owner(device), Device { raw, next, images: Default::default(), mailboxes: Default::default(), work: Mutex::new(Some(work)) });
     result
 }
@@ -334,7 +341,7 @@ impl Device {
         let Some(mailbox) = mailboxes.iter().find(|b| b.buffer == buffer).and_then(Candidate::mailbox) else { return false };
         let mut work = lock(&self.work);
         let Some(work) = work.as_mut() else { return false };
-        let live = work.control.now();
+        let live = work.governor.settings();
         match (ring, mailbox.frame(seq)) {
             (Ring::Hello, _) => {
                 say!(INFO, "a bridge DLL is here, and gets {}", live.backend.name());
@@ -343,7 +350,7 @@ impl Device {
             (Ring::Frame, Some(mut frame)) => {
                 let done = self.upscale(work, commands, &mut frame, &live);
                 mailbox.answer(seq, done.active);
-                work.status.write(&live, &frame, &done);
+                work.show(&live, &frame, &done);
             }
             (Ring::Frame, None) => return false,
         }

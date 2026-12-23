@@ -1,10 +1,10 @@
 //! What the user picked. steamling-game-launch passes it in `NEURALSCALE...` variables, the same
 //! ones that work as launch options, and Governor can change some of it while the game runs
-//! through a small control file.
+//! through a small control file (`governor`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Backend {
@@ -73,6 +73,20 @@ pub struct Live {
 }
 
 impl Live {
+    /// What the game was started with.
+    pub fn new() -> Self {
+        let backend = std::env::var("NEURALSCALE").map_or(Auto, |b| Backend::parse(&b));
+        let sharpness = var("SHARPNESS").and_then(|s| s.trim().parse::<f32>().ok()).map_or(0.55, |s| (s / 100.0).clamp(0.0, 1.0));
+        Self { enabled: true, backend, sharpness }
+    }
+
+    /// Takes over what a control file says, if it's there.
+    pub fn read_from(&mut self, file: &Path) {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            self.read(&text);
+        }
+    }
+
     fn read(&mut self, text: &str) {
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             match key {
@@ -82,34 +96,6 @@ impl Live {
                 _ => {}
             }
         }
-    }
-}
-
-/// Keeps `Live` up to date with the control file.
-pub struct Control {
-    live: Live,
-    file: Option<PathBuf>,
-    checked: Option<Instant>,
-}
-
-impl Control {
-    pub fn new() -> Self {
-        let backend = std::env::var("NEURALSCALE").map_or(Auto, |b| Backend::parse(&b));
-        let sharpness = var("SHARPNESS").and_then(|s| s.trim().parse::<f32>().ok()).map_or(0.55, |s| (s / 100.0).clamp(0.0, 1.0));
-        Self { live: Live { enabled: true, backend, sharpness }, file: var("CTRL_FILE").map(PathBuf::from), checked: None }
-    }
-
-    /// Reads the file at most ten times a second.
-    pub fn now(&mut self) -> Live {
-        if let Some(file) = &self.file {
-            if self.checked.is_none_or(|t| t.elapsed() >= Duration::from_millis(100)) {
-                self.checked = Some(Instant::now());
-                if let Ok(text) = std::fs::read_to_string(file) {
-                    self.live.read(&text);
-                }
-            }
-        }
-        self.live
     }
 }
 

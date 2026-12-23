@@ -6,6 +6,7 @@ mod fsr3;
 mod fsr4;
 mod fsr4_lite;
 mod fsr4_npu;
+mod governor;
 mod gpu;
 mod inputs;
 mod layer;

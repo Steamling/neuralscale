@@ -1,9 +1,8 @@
-//! The status file, which Governor reads to show what the upscaler is doing.
+//! What the status file says, which Governor reads to show what the upscaler is doing.
 
 use neuralscale_proto::{quality, Frame};
-use crate::settings::{var, Live};
+use crate::settings::Live;
 use crate::upscaler::Outcome;
-use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 fn api_name(api: u32) -> &'static str {
@@ -45,32 +44,27 @@ fn quality_name(frame: &Frame) -> &'static str {
 }
 
 pub struct Status {
-    file: Option<PathBuf>,
     driver: String,
     written: Option<Instant>,
     last: Option<(Live, bool, u32, u32)>,
 }
 
 impl Status {
-    pub fn new(driver: String) -> Self { Self { file: var("STATUS_FILE").map(PathBuf::from), driver, written: None, last: None } }
+    pub fn new(driver: String) -> Self { Self { driver, written: None, last: None } }
 
-    /// Writes it four times a second, and right away when something changed.
-    pub fn write(&mut self, live: &Live, frame: &Frame, done: &Outcome) {
-        let Some(file) = &self.file else { return };
+    /// What to put in the file, four times a second, and right away when something changed.
+    pub fn text(&mut self, live: &Live, frame: &Frame, done: &Outcome) -> Option<String> {
         let now = (*live, done.npu, frame.quality, frame.render_w);
         if self.last == Some(now) && self.written.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
-            return;
+            return None;
         }
         self.last = Some(now);
         self.written = Some(Instant::now());
         let ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_millis());
-        let text = format!(
+        Some(format!(
             "driver={}\nbackend={}\nbackend_tag={}\nsharpness={:.2}\nenabled={}\nactive={}\nnpu={}\napi={}\nquality={}\nrender={}x{}\noutput={}x{}\ngpu_us={}\nnpu_us={}\nframes={}\nreason={}\nts_ms={}\n",
             self.driver, live.backend.name(), done.tag, live.sharpness, u8::from(live.enabled), u8::from(done.active), u8::from(done.npu),
             api_name(frame.api), quality_name(frame), frame.render_w, frame.render_h, frame.output_w, frame.output_h, done.gpu_us, done.npu_us, done.frames, done.reason, ms,
-        );
-        // written next to it and moved into place, so it's never read half finished
-        let new = file.with_extension("tmp");
-        let _ = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, file));
+        ))
     }
 }
