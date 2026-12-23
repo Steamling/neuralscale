@@ -2,6 +2,7 @@
 //! upscaler that fails halfway through setting up leaves nothing behind.
 
 use ash::vk;
+use std::collections::VecDeque;
 use std::ffi::CString;
 use std::path::Path;
 use std::sync::atomic::AtomicU32;
@@ -384,26 +385,35 @@ pub fn bind(gpu: &Gpu, writes: &[(vk::DescriptorSet, u32, Bind)]) {
 
 /// Views of the game's images, made once and kept.
 #[derive(Default)]
-pub struct Views(Vec<(vk::Image, vk::Format, vk::ImageAspectFlags, View)>);
+pub struct Views {
+    kept: Vec<(vk::Image, vk::Format, vk::ImageAspectFlags, View)>,
+    /// The ones that had to make room, which the GPU may still be using.
+    old: VecDeque<View>,
+}
 
 impl Views {
     const MOST: usize = 64;
+    /// More than all frames on their way can have between them: a frame has six images at most.
+    const OLD: usize = 6 * SLOTS;
 
     pub fn get(&mut self, gpu: &Arc<Gpu>, image: vk::Image, format: vk::Format, aspect: vk::ImageAspectFlags) -> Option<vk::ImageView> {
-        if let Some((.., v)) = self.0.iter().find(|(i, f, a, _)| (*i, *f, *a) == (image, format, aspect)) {
+        if let Some((.., v)) = self.kept.iter().find(|(i, f, a, _)| (*i, *f, *a) == (image, format, aspect)) {
             return Some(v.raw);
         }
         let made = view(gpu, image, format, aspect)?;
-        if self.0.len() >= Self::MOST {
-            self.0.remove(0);
+        if self.kept.len() >= Self::MOST {
+            self.old.push_back(self.kept.remove(0).3);
+            if self.old.len() > Self::OLD {
+                self.old.pop_front();
+            }
         }
         let raw = made.raw;
-        self.0.push((image, format, aspect, made));
+        self.kept.push((image, format, aspect, made));
         Some(raw)
     }
 
     /// The game destroyed an image, and its number may come back for another one.
-    pub fn forget(&mut self, gone: &[vk::Image]) { self.0.retain(|(i, ..)| !gone.contains(i)) }
+    pub fn forget(&mut self, gone: &[vk::Image]) { self.kept.retain(|(i, ..)| !gone.contains(i)) }
 }
 
 const SHADER_ANY: vk::AccessFlags = vk::AccessFlags::from_raw(vk::AccessFlags::SHADER_READ.as_raw() | vk::AccessFlags::SHADER_WRITE.as_raw());
@@ -558,7 +568,6 @@ impl Commands<'_> {
         unsafe { self.gpu.dev.cmd_blit_image(self.raw, from, Use::COPY_FROM.layout, to, to_layout, &[blit], filter) }
     }
 
-    /// Copies one pixel to another in the same image, which has to be in the general layout.
     /// Copies a part of an image to the same place in another of the same format.
     pub fn copy_exactly(&self, from: vk::Image, to: vk::Image, area: Rect) {
         let part = vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 };
@@ -567,6 +576,7 @@ impl Commands<'_> {
         unsafe { self.gpu.dev.cmd_copy_image(self.raw, from, Use::COPY_FROM.layout, to, Use::COPY_TO.layout, &[copy]) }
     }
 
+    /// Copies one pixel to another in the same image, which has to be in the general layout.
     pub fn copy_pixel(&self, image: &Image, from: i32, to: i32) {
         let at = |x| vk::Offset3D { x, y: 0, z: 0 };
         let copy = vk::ImageCopy { src_subresource: LAYER, src_offset: at(from), dst_subresource: LAYER, dst_offset: at(to), extent: vk::Extent3D { width: 1, height: 1, depth: 1 } };
