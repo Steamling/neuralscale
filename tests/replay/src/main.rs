@@ -9,7 +9,8 @@
 //! frames. With `REPLAY_DRY=1` the frames are recorded but never run on the GPU. With
 //! `REPLAY_SCORE=1` it says how close the pictures come to ones drawn at full size, which only
 //! means something for the scenarios with a street in them: `still`, `stroll`, `run` and so on.
-//! `REPLAY_DRAWABLE=1` or `0` says whether the game's output can be drawn into.
+//! `REPLAY_DRAWABLE=1` or `0` says whether the game's output can be drawn into, and `REPLAY_MAP2=1`
+//! has memory mapped with `vkMapMemory2KHR`, as Wine does for a game that turned that on.
 
 mod scene;
 
@@ -22,6 +23,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Gpu {
     device: ash::Device,
     memory: vk::PhysicalDeviceMemoryProperties,
+    /// The newer way to map memory, which Wine uses if it can.
+    map2: Option<ash::khr::map_memory2::Device>,
 }
 
 struct Buffer {
@@ -55,7 +58,15 @@ impl Gpu {
             let raw = d.create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage), None)?;
             let memory = self.allocate(d.get_buffer_memory_requirements(raw), vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)?;
             d.bind_buffer_memory(raw, memory, 0)?;
-            let at = d.map_memory(memory, 0, size, Default::default())?.cast::<u8>();
+            let at = match &self.map2 {
+                Some(newer) => {
+                    let mut at = std::ptr::null_mut();
+                    (newer.fp().map_memory2_khr)(d.handle(), &vk::MemoryMapInfoKHR::default().memory(memory).size(size), &mut at).result()?;
+                    at
+                }
+                None => d.map_memory(memory, 0, size, Default::default())?,
+            };
+            let at = at.cast::<u8>();
             at.write_bytes(0, size as usize);
             Ok(Buffer { raw, at, size: size as usize })
         }
@@ -206,8 +217,12 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
     let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
     let family = families.iter().position(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE)).ok_or("no queue")? as u32;
     let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&[1.0])];
-    let device = unsafe { instance.create_device(physical, &vk::DeviceCreateInfo::default().queue_create_infos(&queues), None) }?;
-    let gpu = Gpu { device, memory: unsafe { instance.get_physical_device_memory_properties(physical) } };
+    let map2 = std::env::var_os("REPLAY_MAP2").is_some();
+    let names = [ash::khr::map_memory2::NAME.as_ptr()];
+    let info = vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_extension_names(if map2 { &names } else { &[] });
+    let device = unsafe { instance.create_device(physical, &info, None) }?;
+    let map2 = map2.then(|| ash::khr::map_memory2::Device::new(&instance, &device));
+    let gpu = Gpu { device, memory: unsafe { instance.get_physical_device_memory_properties(physical) }, map2 };
     let d = &gpu.device;
     let queue = unsafe { d.get_device_queue(family, 0) };
 

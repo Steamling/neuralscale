@@ -72,6 +72,9 @@ impl Work {
 struct Device {
     raw: ash::Device,
     next: vk::PFN_vkGetDeviceProcAddr,
+    /// The newer way to map memory, if the game turned that on.
+    map2: Option<vk::PFN_vkMapMemory2KHR>,
+    unmap2: Option<vk::PFN_vkUnmapMemory2KHR>,
     images: Mutex<Images>,
     mailboxes: Mutex<Vec<Candidate>>,
     work: Mutex<Option<Work>>,
@@ -242,7 +245,10 @@ unsafe extern "system" fn create_device(physical: vk::PhysicalDevice, info: *con
     let mut work = Work { upscaler: Upscaler::new(gpu, settings::fixed().assets.clone()), governor: Governor::new(), status: Status::new(driver) };
     let live = work.governor.settings();
     work.show(&live, &Frame::default(), &Outcome { tag: live.backend.tag(), reason: "standby".into(), ..Default::default() });
-    put(&DEVICES, loader::owner(device), Device { raw, next, images: Default::default(), mailboxes: Default::default(), work: Mutex::new(Some(work)) });
+    let either = |a: &CStr, b: &CStr| next(device, a.as_ptr()).or_else(|| next(device, b.as_ptr()));
+    let map2 = either(c"vkMapMemory2KHR", c"vkMapMemory2").map(|f| std::mem::transmute::<unsafe extern "system" fn(), vk::PFN_vkMapMemory2KHR>(f));
+    let unmap2 = either(c"vkUnmapMemory2KHR", c"vkUnmapMemory2").map(|f| std::mem::transmute::<unsafe extern "system" fn(), vk::PFN_vkUnmapMemory2KHR>(f));
+    put(&DEVICES, loader::owner(device), Device { raw, next, map2, unmap2, images: Default::default(), mailboxes: Default::default(), work: Mutex::new(Some(work)) });
     result
 }
 
@@ -291,22 +297,33 @@ unsafe extern "system" fn map_memory(device: vk::Device, memory: vk::DeviceMemor
     let Some(d) = device_of(device) else { return FAILED };
     let result = (d.raw.fp_v1_0().map_memory)(device, memory, offset, size, flags, at);
     if result == vk::Result::SUCCESS {
-        for b in lock(&d.mailboxes).iter_mut().filter(|b| b.memory == memory && b.offset >= offset) {
-            let inside = b.offset - offset;
-            if size == vk::WHOLE_SIZE || inside + Mailbox::BYTES <= size {
-                b.at = *at as usize + inside as usize;
-            }
-        }
+        d.mapped(memory, offset, size, *at as usize);
+    }
+    result
+}
+
+unsafe extern "system" fn map_memory2(device: vk::Device, info: *const vk::MemoryMapInfoKHR, at: *mut *mut c_void) -> vk::Result {
+    let Some(d) = device_of(device) else { return FAILED };
+    let Some(map) = d.map2 else { return FAILED };
+    let result = map(device, info, at);
+    if result == vk::Result::SUCCESS {
+        let vk::MemoryMapInfoKHR { memory, offset, size, .. } = *info;
+        d.mapped(memory, offset, size, *at as usize);
     }
     result
 }
 
 unsafe extern "system" fn unmap_memory(device: vk::Device, memory: vk::DeviceMemory) {
     let Some(d) = device_of(device) else { return };
-    for b in lock(&d.mailboxes).iter_mut().filter(|b| b.memory == memory) {
-        b.at = 0;
-    }
+    d.unmapped(memory);
     (d.raw.fp_v1_0().unmap_memory)(device, memory);
+}
+
+unsafe extern "system" fn unmap_memory2(device: vk::Device, info: *const vk::MemoryUnmapInfoKHR) -> vk::Result {
+    let Some(d) = device_of(device) else { return FAILED };
+    let Some(unmap) = d.unmap2 else { return FAILED };
+    d.unmapped((*info).memory);
+    unmap(device, info)
 }
 
 unsafe extern "system" fn create_image(device: vk::Device, info: *const vk::ImageCreateInfo, allocator: *const vk::AllocationCallbacks, made: *mut vk::Image) -> vk::Result {
@@ -345,6 +362,18 @@ unsafe extern "system" fn cmd_update_buffer(commands: vk::CommandBuffer, buffer:
 }
 
 impl Device {
+    /// The CPU sees a piece of memory from now on. There may be a mailbox in it.
+    fn mapped(&self, memory: vk::DeviceMemory, offset: u64, size: u64, at: usize) {
+        for b in lock(&self.mailboxes).iter_mut().filter(|b| b.memory == memory && b.offset >= offset) {
+            let inside = b.offset - offset;
+            if size == vk::WHOLE_SIZE || inside + Mailbox::BYTES <= size {
+                b.at = at + inside as usize;
+            }
+        }
+    }
+
+    fn unmapped(&self, memory: vk::DeviceMemory) { lock(&self.mailboxes).iter_mut().filter(|b| b.memory == memory).for_each(|b| b.at = 0) }
+
     /// False if it isn't a bridge DLL ringing after all.
     fn answer(&self, commands: vk::CommandBuffer, buffer: vk::Buffer, ring: Ring, seq: u64) -> bool {
         let mailboxes = lock(&self.mailboxes);
@@ -462,8 +491,22 @@ unsafe fn instance_function(name: &CStr) -> vk::PFN_vkVoidFunction {
     )
 }
 
+/// Only for a device that has them itself: Wine uses them as soon as they're there.
+unsafe fn newer_function(name: &CStr) -> vk::PFN_vkVoidFunction {
+    ours!(name.to_bytes(),
+        b"vkMapMemory2" => map_memory2: PFN_vkMapMemory2KHR,
+        b"vkMapMemory2KHR" => map_memory2: PFN_vkMapMemory2KHR,
+        b"vkUnmapMemory2" => unmap_memory2: PFN_vkUnmapMemory2KHR,
+        b"vkUnmapMemory2KHR" => unmap_memory2: PFN_vkUnmapMemory2KHR,
+    )
+}
+
 pub unsafe extern "system" fn get_device_proc_addr(device: vk::Device, name: *const c_char) -> vk::PFN_vkVoidFunction {
-    device_function(CStr::from_ptr(name)).or_else(|| (device_of(device)?.next)(device, name))
+    let c = CStr::from_ptr(name);
+    device_function(c).or_else(|| {
+        let next = (device_of(device)?.next)(device, name)?;
+        newer_function(c).or(Some(next))
+    })
 }
 
 pub unsafe extern "system" fn get_instance_proc_addr(instance: vk::Instance, name: *const c_char) -> vk::PFN_vkVoidFunction {
