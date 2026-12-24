@@ -3,7 +3,7 @@ name = "neuralscale-layer"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "NeuralScale's Vulkan layer: runs a game's DLSS, FSR or XeSS request through FSR 4, FSR 3 or SGSR 2"
+description = "NeuralScale's Vulkan layer: runs a game's DLSS, FSR or XeSS request through FSR 4, FSR 3, SGSR 2 or Steamling SR"
 
 [lib]
 name = "neuralscale"

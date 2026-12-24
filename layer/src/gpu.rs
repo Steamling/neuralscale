@@ -8,13 +8,16 @@ use std::path::Path;
 use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
 
-/// What FSR 4 needs from the driver.
+/// What some of the upscalers need from the driver.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Has {
     /// 16-bit floats, integer dot products and 2x2 quads in compute shaders.
     pub f16: bool,
     pub dot: bool,
     pub quads: bool,
+    /// Drawing straight into an image, without a render pass set up beforehand, on every queue the
+    /// game has.
+    pub draw: bool,
     /// Memory that comes from another device as a file.
     pub dma_buf: bool,
 }
@@ -280,10 +283,14 @@ pub struct Layout {
 impl Layout {
     /// `push` is the size of the push constants, or 0.
     pub fn new(gpu: &Arc<Gpu>, bindings: &[vk::DescriptorSetLayoutBinding], push: usize) -> Option<Arc<Self>> {
+        Self::for_stages(gpu, vk::ShaderStageFlags::COMPUTE, bindings, push)
+    }
+
+    fn for_stages(gpu: &Arc<Gpu>, stages: vk::ShaderStageFlags, bindings: &[vk::DescriptorSetLayoutBinding], push: usize) -> Option<Arc<Self>> {
         let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(bindings);
         let set = SetLayout { raw: unsafe { gpu.dev.create_descriptor_set_layout(&info, None) }.ok()?, gpu: gpu.clone() };
         let raw = [set.raw];
-        let ranges = [vk::PushConstantRange { stage_flags: vk::ShaderStageFlags::COMPUTE, offset: 0, size: push as u32 }];
+        let ranges = [vk::PushConstantRange { stage_flags: stages, offset: 0, size: push as u32 }];
         let info = vk::PipelineLayoutCreateInfo::default().set_layouts(&raw).push_constant_ranges(&ranges[..usize::from(push > 0)]);
         let raw = PipelineLayout { raw: unsafe { gpu.dev.create_pipeline_layout(&info, None) }.ok()?, gpu: gpu.clone() };
         Some(Arc::new(Self { raw, set }))
@@ -304,6 +311,13 @@ fn entry_point(code: &[u32]) -> Option<CString> {
     }
 }
 
+/// A shader from a file, and the name of its entry point.
+fn shader(gpu: &Arc<Gpu>, file: &Path) -> Option<(Shader, CString)> {
+    let code = ash::util::read_spv(&mut std::fs::File::open(file).ok()?).ok()?;
+    let info = vk::ShaderModuleCreateInfo::default().code(&code);
+    Some((Shader { raw: unsafe { gpu.dev.create_shader_module(&info, None) }.ok()?, gpu: gpu.clone() }, entry_point(&code)?))
+}
+
 /// One compute shader and what it takes to run it.
 pub struct Pass {
     pipeline: Pipeline,
@@ -312,10 +326,7 @@ pub struct Pass {
 
 impl Pass {
     pub fn with(gpu: &Arc<Gpu>, file: &Path, layout: &Arc<Layout>) -> Option<Self> {
-        let code = ash::util::read_spv(&mut std::fs::File::open(file).ok()?).ok()?;
-        let name = entry_point(&code)?;
-        let info = vk::ShaderModuleCreateInfo::default().code(&code);
-        let shader = Shader { raw: unsafe { gpu.dev.create_shader_module(&info, None) }.ok()?, gpu: gpu.clone() };
+        let (shader, name) = shader(gpu, file)?;
         let stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(shader.raw).name(&name);
         let info = vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout.raw.raw);
         let made = unsafe { gpu.dev.create_compute_pipelines(vk::PipelineCache::null(), &[info], None) };
@@ -327,6 +338,52 @@ impl Pass {
         let bindings: Vec<_> = (0..).zip(bindings).map(|(i, kind)| binding(i, *kind)).collect();
         let layout = Layout::new(gpu, &bindings, push)?;
         Self::with(gpu, file, &layout)
+    }
+
+    /// The layout of its descriptor set.
+    pub fn set(&self) -> vk::DescriptorSetLayout { self.layout.set.raw }
+}
+
+/// What a drawing's shaders read, and where.
+const DRAWS: vk::ShaderStageFlags = vk::ShaderStageFlags::from_raw(vk::ShaderStageFlags::VERTEX.as_raw() | vk::ShaderStageFlags::FRAGMENT.as_raw());
+
+/// Fills a picture by drawing over all of it, with one shader for the whole and one for each pixel.
+pub struct Drawing {
+    pipeline: Pipeline,
+    layout: Arc<Layout>,
+}
+
+impl Drawing {
+    /// The bindings it has are textures, 0 to `textures`, and its push constants `push` bytes.
+    pub fn new(gpu: &Arc<Gpu>, whole: &Path, pixel: &Path, textures: u32, push: usize, format: vk::Format) -> Option<Self> {
+        let bindings: Vec<_> = (0..textures).map(|i| binding(i, TEXTURE).stage_flags(DRAWS)).collect();
+        let layout = Layout::for_stages(gpu, DRAWS, &bindings, push)?;
+        let (whole, pixel) = (shader(gpu, whole)?, shader(gpu, pixel)?);
+        let stage = |(shader, name): &(Shader, CString), stage| vk::PipelineShaderStageCreateInfo { stage, module: shader.raw, p_name: name.as_ptr(), ..Default::default() };
+        let stages = [stage(&whole, vk::ShaderStageFlags::VERTEX), stage(&pixel, vk::ShaderStageFlags::FRAGMENT)];
+        let vertices = vk::PipelineVertexInputStateCreateInfo::default();
+        let triangles = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+        let area = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
+        let raster = vk::PipelineRasterizationStateCreateInfo::default().line_width(1.0);
+        let samples = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(vk::SampleCountFlags::TYPE_1);
+        let blend = [vk::PipelineColorBlendAttachmentState::default().color_write_mask(vk::ColorComponentFlags::RGBA)];
+        let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend);
+        let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&[vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR]);
+        let formats = [format];
+        let mut into = vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&formats);
+        let info = vk::GraphicsPipelineCreateInfo::default()
+            .stages(&stages)
+            .vertex_input_state(&vertices)
+            .input_assembly_state(&triangles)
+            .viewport_state(&area)
+            .rasterization_state(&raster)
+            .multisample_state(&samples)
+            .color_blend_state(&blend)
+            .dynamic_state(&dynamic)
+            .layout(layout.raw.raw)
+            .push_next(&mut into);
+        let made = unsafe { gpu.dev.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) };
+        Some(Self { pipeline: Pipeline { raw: *made.ok()?.first()?, gpu: gpu.clone() }, layout })
     }
 
     /// The layout of its descriptor set.
@@ -435,6 +492,14 @@ impl Use {
     pub const FRESH: Self = Self::new(vk::ImageLayout::UNDEFINED, vk::PipelineStageFlags::TOP_OF_PIPE, vk::AccessFlags::empty());
     /// Read by a shader as a texture.
     pub const READ: Self = Self::new(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags::COMPUTE_SHADER, vk::AccessFlags::SHADER_READ);
+    /// Read as a texture while drawing.
+    pub const LOOK: Self = Self::new(
+        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        vk::PipelineStageFlags::from_raw(vk::PipelineStageFlags::VERTEX_SHADER.as_raw() | vk::PipelineStageFlags::FRAGMENT_SHADER.as_raw()),
+        vk::AccessFlags::SHADER_READ,
+    );
+    /// Drawn into.
+    pub const DRAW: Self = Self::new(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags::COLOR_ATTACHMENT_WRITE);
     /// Written by a shader.
     pub const WRITE: Self = Self::new(vk::ImageLayout::GENERAL, vk::PipelineStageFlags::COMPUTE_SHADER, vk::AccessFlags::SHADER_WRITE);
     /// Read or written by a shader, as our own images are.
@@ -511,17 +576,20 @@ impl Commands<'_> {
         unsafe { self.gpu.dev.cmd_wait_events(self.raw, &[event], from.stage, to.stage, &[barrier], &[], &[]) }
     }
 
+    /// Gets our own image ready to be drawn into. `last` is how it was used before.
+    pub fn draw_next(&self, image: &Image, last: Use) { self.change(image.raw(), last.of(image.ready), Use::DRAW) }
+
     /// Gets our own image ready to be written by the next pass. `last` is how it was used before.
     pub fn write_next(&self, image: &Image, last: Use) { self.change(image.raw(), last.of(image.ready), Use::WRITE) }
 
-    /// Fills our own image with zeros if nothing has been drawn in it, and leaves it readable.
-    pub fn clear_if_fresh(&self, image: &mut Image) {
+    /// Fills our own image with zeros if nothing has been drawn in it, and leaves it ready for `then`.
+    pub fn clear_if_fresh(&self, image: &mut Image, then: Use) {
         if image.ready {
             return;
         }
         self.change(image.raw(), Use::FRESH, Use::COPY_TO);
         self.fill_image(image, Use::COPY_TO, 0.0);
-        self.change(image.raw(), Use::COPY_TO, Use::READ);
+        self.change(image.raw(), Use::COPY_TO, then);
         image.ready = true;
     }
 
@@ -556,6 +624,30 @@ impl Commands<'_> {
     /// Runs a pass over `w` x `h` pixels, in groups of 8 x 8.
     pub fn run(&self, pass: &Pass, set: vk::DescriptorSet, push: &[u8], w: u32, h: u32) {
         self.dispatch(pass, set, push, w.div_ceil(8), h.div_ceil(8));
+    }
+
+    /// Draws over a part of an image, which has to be ready for that (`Use::DRAW`).
+    pub fn draw(&self, drawing: &Drawing, set: vk::DescriptorSet, push: &[u8], into: vk::ImageView, part: Rect) {
+        let (dev, graphics, layout) = (&self.gpu.dev, vk::PipelineBindPoint::GRAPHICS, drawing.layout.raw.raw);
+        let area = vk::Rect2D { offset: vk::Offset2D { x: part.x, y: part.y }, extent: vk::Extent2D { width: part.w, height: part.h } };
+        let view = vk::Viewport { x: part.x as f32, y: part.y as f32, width: part.w as f32, height: part.h as f32, min_depth: 0.0, max_depth: 1.0 };
+        // all of it is drawn over, so what was there needn't be fetched
+        let target = [vk::RenderingAttachmentInfo::default()
+            .image_view(into)
+            .image_layout(Use::DRAW.layout)
+            .load_op(vk::AttachmentLoadOp::DONT_CARE)
+            .store_op(vk::AttachmentStoreOp::STORE)];
+        let info = vk::RenderingInfo::default().render_area(area).layer_count(1).color_attachments(&target);
+        unsafe {
+            dev.cmd_begin_rendering(self.raw, &info);
+            dev.cmd_bind_pipeline(self.raw, graphics, drawing.pipeline.raw);
+            dev.cmd_set_viewport(self.raw, 0, &[view]);
+            dev.cmd_set_scissor(self.raw, 0, &[area]);
+            dev.cmd_bind_descriptor_sets(self.raw, graphics, layout, 0, &[set], &[]);
+            dev.cmd_push_constants(self.raw, layout, DRAWS, 0, push);
+            dev.cmd_draw(self.raw, 3, 1, 0, 0);
+            dev.cmd_end_rendering(self.raw);
+        }
     }
 
     /// Copies one rectangle over another, converting between formats and scaling if their sizes

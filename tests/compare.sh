@@ -10,7 +10,7 @@ set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 [ $# -ge 2 ] || { sed -n '2,/^set/s/^# \{0,1\}//p' "$0" | sed '$d'; exit 2; }
 old="$(realpath "$1")" new="$(realpath "$2")"; shift 2
-backends=("$@"); [ $# -gt 0 ] || backends=(sgsr2 fsr3 fsr4_1_lite_gpu)
+backends=("$@"); [ $# -gt 0 ] || backends=(sgsr2 ssr fsr3 fsr4_1_lite_gpu)
 w="$(mktemp -d)"; [ "${KEEP:-0}" = 1 ] && echo "in ${w}" || trap 'rm -rf "${w}"' EXIT
 replay="$(cd "${here}/.." && cargo build -q --release -p neuralscale-replay --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p')"
 [ -x "${replay}" ] || exit 1

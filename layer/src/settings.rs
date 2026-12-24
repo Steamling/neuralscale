@@ -11,6 +11,7 @@ pub enum Backend {
     Auto,
     Fsr3,
     Sgsr2,
+    Ssr,
     Lite,
     LiteNpu,
 }
@@ -19,10 +20,11 @@ use Backend::*;
 
 /// Every backend by the name it has in the settings, and the name the status file and
 /// Governor show.
-const BACKENDS: [(Backend, &str, &str); 5] = [
+const BACKENDS: [(Backend, &str, &str); 6] = [
     (Auto, "auto", "Auto"),
     (Fsr3, "fsr3", "FSR3.1-GPU"),
     (Sgsr2, "sgsr2", "SGSR2-Adreno"),
+    (Ssr, "ssr", "SteamlingSR"),
     (Lite, "fsr4_1_lite_gpu", "FSR4.1-Lite-GPU"),
     (LiteNpu, "fsr4_1_lite_npu", "FSR4.1-Lite-NPU"),
 ];

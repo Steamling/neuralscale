@@ -204,10 +204,10 @@ impl Engine for Sgsr2 {
 
         let now = slot % 2;
         let before = now ^ 1;
-        cmd.clear_if_fresh(&mut self.empty);
+        cmd.clear_if_fresh(&mut self.empty, Use::READ);
         let reset = std::mem::take(&mut self.reset) || !large.history[before].ready || !small.luma[before].ready || job.flag(flag::RESET);
-        cmd.clear_if_fresh(&mut small.luma[before]);
-        cmd.clear_if_fresh(&mut large.history[before]);
+        cmd.clear_if_fresh(&mut small.luma[before], Use::READ);
+        cmd.clear_if_fresh(&mut large.history[before], Use::READ);
 
         let [convert, activate, upscale] = self.sets[slot];
         let empty = self.empty.view();
@@ -286,7 +286,7 @@ impl Engine for Sgsr2 {
             picture = &large.sharp;
             how = "ok_sgsr2_rcas";
         }
-        hand_over(&cmd, picture, job);
+        hand_over(&cmd, picture, Use::WRITE, job);
         inputs.give_back(&cmd);
         self.timer.end(&cmd);
         self.frames += 1;

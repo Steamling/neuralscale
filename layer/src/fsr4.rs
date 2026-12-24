@@ -235,7 +235,7 @@ impl<N: Network> Engine for Fsr4<N> {
         if direct.is_some() {
             cmd.change(job.output.image, Use::WRITE, Use::game(layout));
         } else {
-            hand_over(&cmd, &self.images.out, job);
+            hand_over(&cmd, &self.images.out, Use::WRITE, job);
             cmd.change(self.images.out.raw(), Use::COPY_FROM, Use::WRITE);
         }
         inputs.give_back(&cmd);

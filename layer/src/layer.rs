@@ -227,8 +227,13 @@ unsafe extern "system" fn create_device(physical: vk::PhysicalDevice, info: *con
     let device = *made;
     let raw = ash::Device::load_with(|name| pointer(loader::find(name, |n| next(device, n.as_ptr()))), device);
     let properties = instance.raw.get_physical_device_properties(physical);
+    // The upscaler that draws may be called on any queue that can compute.
+    let families = instance.raw.get_physical_device_queue_family_properties(physical);
+    let queues = if info.queue_create_info_count == 0 { &[] } else { std::slice::from_raw_parts(info.p_queue_create_infos, info.queue_create_info_count as usize) };
+    let kinds = queues.iter().filter_map(|q| families.get(q.queue_family_index as usize)).map(|q| q.queue_flags);
+    has.draw &= kinds.into_iter().all(|k| k.contains(vk::QueueFlags::GRAPHICS) || !k.contains(vk::QueueFlags::COMPUTE));
     let family = if info.queue_create_info_count > 0 { (*info.p_queue_create_infos).queue_family_index as usize } else { 0 };
-    let timed = instance.raw.get_physical_device_queue_family_properties(physical).get(family).is_some_and(|q| q.timestamp_valid_bits != 0);
+    let timed = families.get(family).is_some_and(|q| q.timestamp_valid_bits != 0);
     let file_types = next(device, c"vkGetMemoryFdPropertiesKHR".as_ptr()).map(|f| std::mem::transmute::<unsafe extern "system" fn(), vk::PFN_vkGetMemoryFdPropertiesKHR>(f));
     let gpu = Gpu::new(raw.clone(), has, instance.raw.get_physical_device_memory_properties(physical), timed.then_some(properties.limits.timestamp_period), file_types);
     let driver = properties.device_name_as_c_str().unwrap_or(c"?").to_string_lossy().into_owned();
@@ -398,6 +403,7 @@ impl Device {
             exposure: picture(&frame.exposure),
             output: picture(&frame.output),
             output_writable: output.is_some_and(|m| m.usage.contains(vk::ImageUsageFlags::STORAGE)),
+            output_drawable: output.is_some_and(|m| m.usage.contains(vk::ImageUsageFlags::COLOR_ATTACHMENT)),
             out_w: frame.output_w,
             out_h: frame.output_h,
             sharpness: live.sharpness,

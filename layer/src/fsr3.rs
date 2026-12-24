@@ -146,9 +146,9 @@ impl Engine for Fsr3 {
 
         let now = slot % 2;
         let before = now ^ 1;
-        cmd.clear_if_fresh(&mut self.empty);
+        cmd.clear_if_fresh(&mut self.empty, Use::READ);
         let reset = std::mem::take(&mut self.reset) || !large.history[before].ready || job.flag(flag::RESET);
-        cmd.clear_if_fresh(&mut large.history[before]);
+        cmd.clear_if_fresh(&mut large.history[before], Use::READ);
 
         let [prepare, accumulate, rcas] = self.sets[slot];
         let empty = self.empty.view();
@@ -194,7 +194,7 @@ impl Engine for Fsr3 {
         cmd.run(&self.rcas, rcas, push, job.out_w, job.out_h);
         large.out.ready = true;
 
-        hand_over(&cmd, &large.out, job);
+        hand_over(&cmd, &large.out, Use::WRITE, job);
         inputs.give_back(&cmd);
         self.timer.end(&cmd);
         self.frames += 1;

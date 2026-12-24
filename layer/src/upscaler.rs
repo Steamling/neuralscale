@@ -9,6 +9,7 @@ use crate::inputs::{Done, Job, Reason};
 use crate::say;
 use crate::settings::{Backend, Live};
 use crate::sgsr2::Sgsr2;
+use crate::ssr::Ssr;
 use ash::vk;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -42,6 +43,7 @@ pub struct Upscaler {
     pub views: Views,
     fsr3: Slot<Fsr3>,
     sgsr2: Slot<Sgsr2>,
+    ssr: Slot<Ssr>,
     lite: Slot<Fsr4<Lite>>,
     lite_npu: Slot<Fsr4<LiteNpu>>,
     last: Option<Backend>,
@@ -51,7 +53,7 @@ pub struct Upscaler {
 
 impl Upscaler {
     pub fn new(gpu: Arc<Gpu>, assets: PathBuf) -> Self {
-        Self { views: Views::default(), fsr3: None, sgsr2: None, lite: None, lite_npu: None, last: None, assets, gpu }
+        Self { views: Views::default(), fsr3: None, sgsr2: None, ssr: None, lite: None, lite_npu: None, last: None, assets, gpu }
     }
 
     fn reset(&mut self) {
@@ -62,6 +64,7 @@ impl Upscaler {
         }
         reset(&mut self.fsr3);
         reset(&mut self.sgsr2);
+        reset(&mut self.ssr);
         reset(&mut self.lite);
         reset(&mut self.lite_npu);
     }
@@ -77,6 +80,7 @@ impl Upscaler {
         match backend {
             Backend::Auto | Backend::Fsr3 => attempt(&mut self.fsr3, gpu, assets, views, commands, job),
             Backend::Sgsr2 => attempt(&mut self.sgsr2, gpu, assets, views, commands, job),
+            Backend::Ssr => attempt(&mut self.ssr, gpu, assets, views, commands, job),
             Backend::Lite => attempt(&mut self.lite, gpu, assets, views, commands, job),
             Backend::LiteNpu => attempt(&mut self.lite_npu, gpu, assets, views, commands, job),
         }
@@ -95,6 +99,8 @@ impl Upscaler {
         }
         let order: &[Backend] = match wanted {
             Backend::Fsr3 | Backend::Auto => &[Backend::Fsr3],
+            // the closest there is without drawing
+            Backend::Ssr => &[Backend::Ssr, Backend::Sgsr2, Backend::Fsr3],
             _ => &[wanted, Backend::Fsr3],
         };
         let mut why = None;
@@ -106,6 +112,7 @@ impl Upscaler {
                         // until the NPU is ready, or when it won't work, the GPU does it all
                         (true, Backend::LiteNpu) if !npu => Backend::Lite.tag(),
                         (true, _) => wanted.tag(),
+                        (_, Backend::Sgsr2) => "SGSR2-Adreno (fallback)",
                         _ if wanted == Backend::Sgsr2 => "FSR3.1-GPU (SGSR2 fallback)",
                         _ => "FSR3.1-GPU (fallback)",
                     };

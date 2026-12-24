@@ -1,4 +1,4 @@
-//! Turns on what FSR 4 needs when a game creates its Vulkan device, on top of what the game asks
+//! Turns on what the upscalers need when a game creates its Vulkan device, on top of what the game asks
 //! for itself.
 
 use crate::gpu::Has;
@@ -16,6 +16,7 @@ struct Own {
     small: vk::PhysicalDeviceShaderFloat16Int8Features<'static>,
     dot: vk::PhysicalDeviceShaderIntegerDotProductFeatures<'static>,
     quads: vk::PhysicalDeviceComputeShaderDerivativesFeaturesNV<'static>,
+    draw: vk::PhysicalDeviceDynamicRenderingFeatures<'static>,
 }
 
 /// One feature: where it is in a Vulkan version's struct, and where in its extension's.
@@ -37,6 +38,8 @@ const F16: Feature = feature!(PhysicalDeviceVulkan12Features::shader_float16, Ph
 const DOT: Feature = feature!(PhysicalDeviceVulkan13Features::shader_integer_dot_product, PhysicalDeviceShaderIntegerDotProductFeatures::shader_integer_dot_product);
 const QUADS: Feature = feature!(PhysicalDeviceComputeShaderDerivativesFeaturesNV::compute_derivative_group_linear);
 
+const DRAW: Feature = feature!(PhysicalDeviceVulkan13Features::dynamic_rendering, PhysicalDeviceDynamicRenderingFeatures::dynamic_rendering);
+
 /// Features from Vulkan 1.0 that one shader or another here wants.
 const FIRST: [usize; 3] = [
     offset_of!(vk::PhysicalDeviceFeatures, shader_image_gather_extended),
@@ -49,7 +52,7 @@ const QUADS_NV: &CStr = c"VK_NV_compute_shader_derivatives";
 /// For memory shared with the NPU, which only one of the upscalers wants.
 const DMA_BUF: [&CStr; 2] = [c"VK_KHR_external_memory_fd", c"VK_EXT_external_memory_dma_buf"];
 /// Part of Vulkan by now, but a game that asks for an older version still has to name them.
-const OLDER: [&CStr; 2] = [c"VK_KHR_shader_float16_int8", c"VK_KHR_shader_integer_dot_product"];
+const OLDER: [&CStr; 3] = [c"VK_KHR_shader_float16_int8", c"VK_KHR_shader_integer_dot_product", c"VK_KHR_dynamic_rendering"];
 
 unsafe fn find(mut chain: Next, kind: S) -> Option<*mut u8> {
     while let Some(s) = chain.as_ref() {
@@ -76,7 +79,7 @@ impl Support {
         let offered = |name: &CStr| extensions.iter().any(|e| e.extension_name_as_c_str() == Ok(name));
         let quads_name = if offered(QUADS_KHR) { QUADS_KHR } else { QUADS_NV };
         let mut own = Own::default();
-        let mut query = vk::PhysicalDeviceFeatures2::default().push_next(&mut own.small).push_next(&mut own.dot);
+        let mut query = vk::PhysicalDeviceFeatures2::default().push_next(&mut own.small).push_next(&mut own.dot).push_next(&mut own.draw);
         if offered(quads_name) {
             query = query.push_next(&mut own.quads);
         }
@@ -87,6 +90,7 @@ impl Support {
             f16: yes(own.small.shader_float16),
             dot: yes(own.dot.shader_integer_dot_product),
             quads: yes(own.quads.compute_derivative_group_linear),
+            draw: yes(own.draw.dynamic_rendering),
             dma_buf: DMA_BUF.into_iter().all(offered),
         };
         let mut names: Vec<_> = OLDER.into_iter().filter(|n| offered(n)).collect();
@@ -106,6 +110,7 @@ impl Support {
         need(has.f16, &F16);
         need(has.dot, &DOT);
         need(has.quads, &QUADS);
+        need(has.draw, &DRAW);
         for name in &self.names {
             if !names.iter().any(|n| CStr::from_ptr(*n) == *name) {
                 names.push(name.as_ptr());
@@ -115,10 +120,11 @@ impl Support {
         // Structs of our own go in front, for what the game has no struct for yet.
         let mut chain = info.p_next as Next;
         let mut undo: Vec<(*mut vk::Bool32, vk::Bool32)> = Vec::new();
-        let mine: [Next; 3] = [
+        let mine: [Next; 4] = [
             std::ptr::from_mut(&mut own.small).cast(),
             std::ptr::from_mut(&mut own.dot).cast(),
             std::ptr::from_mut(&mut own.quads).cast(),
+            std::ptr::from_mut(&mut own.draw).cast(),
         ];
         let place = |chain: Next, f: &Feature| f.whole.and_then(|(kind, at)| Some((find(chain, kind)?, at))).or_else(|| Some((find(chain, f.own.0)?, f.own.1)));
         for f in &wanted {

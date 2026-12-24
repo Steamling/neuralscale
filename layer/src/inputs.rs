@@ -34,6 +34,8 @@ pub struct Job<'a> {
     pub output: Picture,
     /// Shaders can write straight into `output`.
     pub output_writable: bool,
+    /// It can be drawn into.
+    pub output_drawable: bool,
     pub out_w: u32,
     pub out_h: u32,
     /// The user's setting, 0 to 1, or anything else for the upscaler's own default.
@@ -86,6 +88,8 @@ pub struct Inputs {
     pub exposure: Option<vk::ImageView>,
     /// The images that have to change layout for us, and back again afterwards.
     borrowed: Vec<(vk::Image, vk::ImageAspectFlags, vk::ImageLayout)>,
+    /// How we use them.
+    used: Use,
 }
 
 impl Inputs {
@@ -125,23 +129,26 @@ impl Inputs {
         borrow(depth.is_some(), job.depth.image, barrier_aspect(job.depth.format), frame.depth.layout_or(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL));
         borrow(reactive.is_some(), job.reactive.image, color_bit, frame.reactive.layout_or(readable));
         borrow(exposure.is_some(), job.exposure.image, color_bit, frame.exposure.layout_or(readable));
-        Some(Self { color, depth, motion, reactive, exposure, borrowed })
+        Some(Self { color, depth, motion, reactive, exposure, borrowed, used: Use::READ })
     }
+
+    /// The same, but read while drawing.
+    pub fn for_drawing(self) -> Self { Self { used: Use::LOOK, ..self } }
 
     pub fn take(&self, cmd: &Commands) {
         for (image, aspect, layout) in &self.borrowed {
-            cmd.change_aspect(*image, *aspect, Use::game_wrote(*layout), Use::READ);
+            cmd.change_aspect(*image, *aspect, Use::game_wrote(*layout), self.used);
         }
     }
 
     pub fn give_back(&self, cmd: &Commands) {
         for (image, aspect, layout) in &self.borrowed {
-            cmd.change_aspect(*image, *aspect, Use::READ, Use::game(*layout));
+            cmd.change_aspect(*image, *aspect, self.used, Use::game(*layout));
         }
     }
 }
 
-/// The numbers SGSR 2 and FSR 3 need, in the order FSR 3's push constants have them.
+/// The numbers most of the upscalers need, in the order their push constants have them.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Params {
@@ -157,7 +164,7 @@ pub struct Params {
     pub depth_origin: u32,
     pub motion_origin: u32,
     pub reactive_origin: u32,
-    pub pad: u32,
+    pub output_origin: u32,
 }
 
 const _: () = assert!(size_of::<Params>() == 72);
@@ -219,7 +226,7 @@ impl Params {
             depth_origin: f.depth.origin(),
             motion_origin: f.motion.origin(),
             reactive_origin: f.reactive.origin(),
-            pad: 0,
+            output_origin: f.output.origin(),
         }
     }
 }
@@ -237,12 +244,12 @@ impl Samplers {
 }
 
 /// Copies the finished picture into the game's image, wherever in it the game wants it, at the size
-/// it wants.
-pub fn hand_over(cmd: &Commands, picture: &Image, job: &Job) {
+/// it wants. `made` is how it got there.
+pub fn hand_over(cmd: &Commands, picture: &Image, made: Use, job: &Job) {
     let (to, given) = (job.output.image, &job.frame.output);
     let layout = given.layout_or(vk::ImageLayout::GENERAL);
     let place = Rect { x: given.x.into(), y: given.y.into(), w: job.out_w, h: job.out_h };
-    cmd.change(picture.raw(), Use::WRITE, Use::COPY_FROM);
+    cmd.change(picture.raw(), made, Use::COPY_FROM);
     cmd.change(to, Use::game(layout), Use::COPY_TO);
     cmd.copy(picture.raw(), Rect::of(picture.w, picture.h), to, Use::COPY_TO.layout, place);
     cmd.change(to, Use::COPY_TO, Use::game(layout));
