@@ -4,7 +4,7 @@ use crate::fsr3::Fsr3;
 use crate::fsr4::Fsr4;
 use crate::fsr4_lite::Lite;
 use crate::fsr4_npu::LiteNpu;
-use crate::gpu::{Commands, Gpu, Rect, Use, Views};
+use crate::gpu::{Commands, Gpu, Use, Views};
 use crate::inputs::{Done, Job, Reason};
 use crate::say;
 use crate::settings::{Backend, Live};
@@ -134,7 +134,7 @@ impl Upscaler {
         let (from_layout, to_layout) = (job.frame.color.layout_or(general), job.frame.output.layout_or(general));
         cmd.change(from, Use::game_wrote(from_layout), Use::COPY_FROM);
         cmd.change(to, Use::game(to_layout), Use::COPY_TO);
-        cmd.copy(from, Rect::of(job.frame.render_w, job.frame.render_h), to, Use::COPY_TO.layout, Rect::of(job.out_w, job.out_h));
+        cmd.copy(from, job.from(), to, Use::COPY_TO.layout, job.place());
         cmd.change(from, Use::COPY_FROM, Use::game(from_layout));
         cmd.change(to, Use::COPY_TO, Use::game(to_layout));
     }

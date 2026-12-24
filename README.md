@@ -121,6 +121,9 @@ leaves, moving shadows and somebody walking past:
 NEURALSCALE=ssr REPLAY_SCORE=1 replay stroll 16
 ```
 
+With `REPLAY_HURT=1`, or any other number, some frames come with sizes and values that make no sense.
+Whatever a game sends, the layer has to stay inside the game's images and get back to a good picture.
+
 ## Credits
 
 NeuralScale started as

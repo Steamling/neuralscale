@@ -161,7 +161,7 @@ impl Engine for Ssr {
     }
 
     fn upscale(&mut self, views: &mut Views, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
-        let render = job.render_size().ok_or("ssr_empty_frame")?;
+        let render = job.render;
         let output = (job.out_w, job.out_h);
         self.old.tidy(self.frames);
         self.old_aside.tidy(self.frames);

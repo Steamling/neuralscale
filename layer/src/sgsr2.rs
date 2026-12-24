@@ -191,7 +191,7 @@ impl Engine for Sgsr2 {
     }
 
     fn upscale(&mut self, views: &mut Views, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
-        let render = job.render_size().ok_or("sgsr2_empty_frame")?;
+        let render = job.render;
         self.resize(render, (job.out_w, job.out_h)).ok_or("sgsr2_alloc_failed")?;
         let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("sgsr2_view_failed")?;
         let slot = self.frames as usize % SLOTS;

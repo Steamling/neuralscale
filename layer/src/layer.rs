@@ -30,6 +30,20 @@ struct Made {
     usage: vk::ImageUsageFlags,
 }
 
+/// No image is wider or higher, on any GPU this runs on.
+const LARGEST: u32 = 16384;
+
+/// The size of the picture in an image: what the game says, or else all of it, from where it starts.
+/// Never more than there is, because the GPU would go on past the end.
+fn size(said: [u32; 2], given: &ImageRef, made: Option<Made>) -> (u32, u32) {
+    let side = |said: u32, all: u32, start: u16| {
+        let most = if all == 0 { LARGEST } else { all }.saturating_sub(start.into());
+        if said == 0 && all != 0 { most } else { said.min(most) }
+    };
+    let (w, h) = made.map_or((given.width, given.height), |m| (m.w, m.h));
+    (side(said[0], w, given.x), side(said[1], h, given.y))
+}
+
 #[derive(Default)]
 struct Images {
     made: HashMap<vk::Image, Made>,
@@ -416,16 +430,11 @@ impl Device {
             let known = || made(r).map_or(format, |m| m.format);
             Picture { image: vk::Image::from_raw(r.image), format: if format == vk::Format::UNDEFINED { known() } else { format } }
         };
-        let or = |given: u32, otherwise: Option<u32>| if given != 0 { given } else { otherwise.unwrap_or(0) };
-        let (color, output) = (made(&frame.color), made(&frame.output));
-        frame.render_w = or(frame.render_w, color.map(|m| m.w));
-        frame.render_h = or(frame.render_h, color.map(|m| m.h));
-        frame.output_w = or(frame.output_w, output.map(|m| m.w));
-        frame.output_h = or(frame.output_h, output.map(|m| m.h));
+        let output = made(&frame.output);
+        (frame.render_w, frame.render_h) = size([frame.render_w, frame.render_h], &frame.color, made(&frame.color));
+        (frame.output_w, frame.output_h) = size([frame.output_w, frame.output_h], &frame.output, output);
         let job = Job {
             color: picture(&frame.color),
-            color_w: color.map_or(frame.color.width, |m| m.w),
-            color_h: color.map_or(frame.color.height, |m| m.h),
             depth: picture(&frame.depth),
             motion: picture(&frame.motion),
             reactive: picture(&frame.reactive),
@@ -433,6 +442,7 @@ impl Device {
             output: picture(&frame.output),
             output_writable: output.is_some_and(|m| m.usage.contains(vk::ImageUsageFlags::STORAGE)),
             output_drawable: output.is_some_and(|m| m.usage.contains(vk::ImageUsageFlags::COLOR_ATTACHMENT)),
+            render: (frame.render_w, frame.render_h),
             out_w: frame.output_w,
             out_h: frame.output_h,
             sharpness: live.sharpness,

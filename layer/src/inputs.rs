@@ -25,8 +25,6 @@ impl Picture {
 pub struct Job<'a> {
     pub frame: &'a Frame,
     pub color: Picture,
-    pub color_w: u32,
-    pub color_h: u32,
     pub depth: Picture,
     pub motion: Picture,
     pub reactive: Picture,
@@ -36,6 +34,8 @@ pub struct Job<'a> {
     pub output_writable: bool,
     /// It can be drawn into.
     pub output_drawable: bool,
+    /// How big the picture is, and is to become. None of it is ever 0, or more than the images hold.
+    pub render: (u32, u32),
     pub out_w: u32,
     pub out_h: u32,
     /// The user's setting, 0 to 1, or anything else for the upscaler's own default.
@@ -46,12 +46,11 @@ impl Job<'_> {
     /// Whether a flag of the frame's is set.
     pub fn flag(&self, bit: u32) -> bool { self.frame.flags & bit != 0 }
 
-    /// The size the game drew at, never more than the image holds. None if there's nothing to do.
-    pub fn render_size(&self) -> Option<(u32, u32)> {
-        let size = |asked: u32, have: u32| if asked == 0 || (have != 0 && asked > have) { have } else { asked };
-        let (w, h) = (size(self.frame.render_w, self.color_w), size(self.frame.render_h, self.color_h));
-        (w != 0 && h != 0 && self.out_w != 0 && self.out_h != 0).then_some((w, h))
-    }
+    /// Where in the game's image the picture is.
+    pub fn from(&self) -> Rect { Rect { x: self.frame.color.x.into(), y: self.frame.color.y.into(), w: self.render.0, h: self.render.1 } }
+
+    /// Where in its other image the finished one goes.
+    pub fn place(&self) -> Rect { Rect { x: self.frame.output.x.into(), y: self.frame.output.y.into(), w: self.out_w, h: self.out_h } }
 }
 
 /// Why a frame couldn't be upscaled, in the short form the status file has.
@@ -246,11 +245,10 @@ impl Samplers {
 /// Copies the finished picture into the game's image, wherever in it the game wants it, at the size
 /// it wants. `made` is how it got there.
 pub fn hand_over(cmd: &Commands, picture: &Image, made: Use, job: &Job) {
-    let (to, given) = (job.output.image, &job.frame.output);
-    let layout = given.layout_or(vk::ImageLayout::GENERAL);
-    let place = Rect { x: given.x.into(), y: given.y.into(), w: job.out_w, h: job.out_h };
+    let to = job.output.image;
+    let layout = job.frame.output.layout_or(vk::ImageLayout::GENERAL);
     cmd.change(picture.raw(), made, Use::COPY_FROM);
     cmd.change(to, Use::game(layout), Use::COPY_TO);
-    cmd.copy(picture.raw(), Rect::of(picture.w, picture.h), to, Use::COPY_TO.layout, place);
+    cmd.copy(picture.raw(), Rect::of(picture.w, picture.h), to, Use::COPY_TO.layout, job.place());
     cmd.change(to, Use::COPY_TO, Use::game(layout));
 }

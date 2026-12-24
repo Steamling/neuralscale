@@ -195,7 +195,7 @@ impl<N: Network> Engine for Fsr4<N> {
     }
 
     fn upscale(&mut self, views: &mut Views, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
-        let render = (job.frame.render_w, job.frame.render_h);
+        let render = job.render;
         if render.0 < N::LEAST.0 || render.1 < N::LEAST.1 || render.0 > OUT_W || render.1 > OUT_H {
             return Err(format!("{}_res_unsupported", N::TAG).into());
         }

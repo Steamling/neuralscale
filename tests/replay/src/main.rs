@@ -10,8 +10,11 @@
 //! `REPLAY_SCORE=1` it says how close the pictures come to ones drawn at full size, which only
 //! means something for the scenarios with a street in them: `still`, `stroll`, `run` and so on.
 //! `REPLAY_DRAWABLE=1` or `0` says whether the game's output can be drawn into, and `REPLAY_MAP2=1`
-//! has memory mapped with `vkMapMemory2KHR`, as Wine does for a game that turned that on.
+//! has memory mapped with `vkMapMemory2KHR`, as Wine does for a game that turned that on. With
+//! `REPLAY_HURT=NUMBER` the first half of the frames say things about themselves that can't be true,
+//! differently for each number, and the rest show how well it got over that.
 
+mod hurt;
 mod scene;
 
 use ash::vk::{self, Handle};
@@ -266,6 +269,7 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
     let fast = std::env::var_os("REPLAY_FAST").is_some();
     let mut times = Vec::new();
     let mut score = std::env::var_os("REPLAY_SCORE").map(|_| Score::default());
+    let mut hurt = std::env::var("REPLAY_HURT").ok().and_then(|n| n.parse().ok()).map(hurt::Hurt::new);
     while t < frames {
         let (render, jitter) = (s.render_at(t), s.looks_at(t));
         let again = fast && seq > 100;
@@ -309,6 +313,9 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
         };
         if waited && t == 0 {
             frame.flags |= flag::RESET;
+        }
+        if let Some(hurt) = hurt.as_mut().filter(|_| t < frames / 2) {
+            hurt.frame(&mut frame);
         }
         mailbox.put(seq, &frame);
         gpu.ring(c, &mail, Ring::Frame, seq);
