@@ -2,7 +2,8 @@
 //! and its swapchain in the same file as the upscaler, and a game may need those to draw at all.
 //!
 //! Wine gives a game this library in place of its own, whatever the path, so the game's own can only
-//! be loaded under another name. `NEURALSCALE_ORIGINALS` is a folder that has it under one.
+//! be loaded under another name. `NEURALSCALE_ORIGINALS` is a folder that has a copy under one. A
+//! link won't do: Wine sees that it's the same file, and gives us this library again.
 
 use crate::win;
 use std::ffi::{c_void, CString};
@@ -49,6 +50,10 @@ unsafe fn load() -> Option<Ffx> {
             }
             std::mem::transmute(f)
         }};
+    }
+    // or it would go on calling itself
+    if win::function(&library, c"ffxCreateContext") == crate::fsr4::ffxCreateContext as *const c_void {
+        return None;
     }
     Some(Ffx {
         create: function!(c"ffxCreateContext"),

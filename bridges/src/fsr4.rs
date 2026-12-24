@@ -179,7 +179,7 @@ unsafe fn chain<'a>(first: *const Header) -> impl Iterator<Item = &'a Header> { 
 unsafe fn as_<T>(header: &Header) -> &T { &*std::ptr::from_ref(header).cast() }
 
 #[no_mangle]
-unsafe extern "system" fn ffxCreateContext(out: *mut *mut Context, first: *const Header, memory: *const c_void) -> Code {
+pub unsafe extern "system" fn ffxCreateContext(out: *mut *mut Context, first: *const Header, memory: *const c_void) -> Code {
     if out.is_null() || first.is_null() {
         return BAD_PARAMETER;
     }

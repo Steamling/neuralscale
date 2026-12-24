@@ -28,7 +28,7 @@ what isn't upscaling, such as AMD's frame generation, goes on to the game's own 
 |---|---|
 | `WINEDLLPATH=/usr/share/neuralscale/wine` | Where Wine finds the DLL |
 | `WINEDLLOVERRIDES=libxess=b,n` | Which library it replaces, by the name of the file |
-| `NEURALSCALE_ORIGINALS` | A folder with the game's own copy, with `_original` added to its name. Only AMD's `amd_fidelityfx_...` files need it |
+| `NEURALSCALE_ORIGINALS` | A folder with a copy of the game's own file, not a link, with `_original` added to its name. Only AMD's `amd_fidelityfx_...` files need it |
 
 This can't reach a game that has FSR built into its program instead of in a file of its own.
 
