@@ -108,6 +108,14 @@ tests/dll/run.sh neuralscale_bridge.dll vulkan.dll # games with each version of 
 
 They don't need a real GPU: Mesa's software driver works too. Each script starts with what it needs.
 
+`tests/replay` plays a small scene through the layer without a game. With `REPLAY_SCORE=1` it says how
+close each upscaler comes to a picture drawn at full size, for a street with brick walls, thin wires,
+leaves, moving shadows and somebody walking past:
+
+```sh
+NEURALSCALE=fsr3 REPLAY_SCORE=1 replay stroll 16
+```
+
 ## Credits
 
 NeuralScale started as

@@ -6,7 +6,10 @@
 //!
 //! The Vulkan loader loads the layer as usual (`VK_INSTANCE_LAYERS`, `VK_LAYER_PATH`), and
 //! `NEURALSCALE` says what it upscales with. `compare.sh` runs two builds of the layer on the same
-//! frames. With `REPLAY_DRY=1` the frames are recorded but never run on the GPU.
+//! frames. With `REPLAY_DRY=1` the frames are recorded but never run on the GPU. With
+//! `REPLAY_SCORE=1` it says how close the pictures come to ones drawn at full size, which only
+//! means something for the scenarios with a street in them: `still`, `stroll`, `run` and so on.
+//! `REPLAY_DRAWABLE=1` or `0` says whether the game's output can be drawn into.
 
 mod scene;
 
@@ -133,6 +136,54 @@ impl Image {
     }
 }
 
+/// How close the pictures come to what the game would have drawn at full size.
+#[derive(Default)]
+struct Score {
+    /// The last picture's difference from the ideal one.
+    last: Vec<f32>,
+    /// The mean square of that for each frame, and of how much it changed since the one before.
+    wrong: Vec<f32>,
+    restless: Vec<f32>,
+}
+
+impl Score {
+    fn add(&mut self, s: &Scenario, t: u32, picture: &[u8]) {
+        let size = scene::bytes(s.color);
+        let row = |(y, row): (usize, &[u8])| -> Vec<f32> {
+            let difference = |(x, pixel): (usize, &[u8])| {
+                let (is, ideal) = (scene::as_seen(&scene::read(s.color, pixel)), s.ideal(x as u32, y as u32, t));
+                std::array::from_fn::<_, 3, _>(|c| is[c] - ideal[c])
+            };
+            row.chunks_exact(size).enumerate().flat_map(difference).collect()
+        };
+        // working out the ideal picture takes longest, so every processor gets a share of the rows
+        let rows: Vec<_> = picture.chunks_exact(size * s.output[0] as usize).enumerate().collect();
+        let share = rows.len().div_ceil(std::thread::available_parallelism().map_or(1, usize::from));
+        let now: Vec<f32> = std::thread::scope(|scope| {
+            let parts: Vec<_> = rows.chunks(share).map(|part| scope.spawn(|| part.iter().copied().flat_map(row).collect::<Vec<_>>())).collect();
+            parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
+        });
+        let mean = |sum: f32| sum / now.len() as f32;
+        self.wrong.push(mean(now.iter().map(|d| d * d).sum()));
+        if !self.last.is_empty() {
+            self.restless.push(mean(now.iter().zip(&self.last).map(|(a, b)| (a - b) * (a - b)).sum()));
+        }
+        self.last = now;
+    }
+}
+
+impl std::fmt::Display for Score {
+    /// In decibels, where more is better: how close, once it has settled, and how steady.
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let decibels = |all: &[f32]| {
+            let settled = &all[all.len() / 2..];
+            -10.0 * (settled.iter().sum::<f32>() / settled.len().max(1) as f32).max(1e-10).log10()
+        };
+        let first = self.wrong.first().map_or(0.0, |w| -10.0 * w.log10());
+        write!(f, "score: close {:.2} dB, steady {:.2} dB, first frame {first:.2} dB", decibels(&self.wrong), decibels(&self.restless))
+    }
+}
+
 fn crc32(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(!0, |c, b| (0..8).fold(c ^ u32::from(*b), |c, _| c >> 1 ^ (0xedb8_8320 & (c & 1).wrapping_neg())))
 }
@@ -170,7 +221,10 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
     let mut color = gpu.image(s.color, s.render, vk::ImageUsageFlags::COLOR_ATTACHMENT)?;
     let mut depth = gpu.image(s.depth, s.render, depth_usage)?;
     let mut motion = gpu.image(s.motion, motion_size, none)?;
-    let mut output = gpu.image(s.color, s.output, vk::ImageUsageFlags::STORAGE)?;
+    // some games let their output be drawn into, some don't
+    let drawable = std::env::var("REPLAY_DRAWABLE").map_or(s.output_drawable(), |v| v == "1");
+    let drawable = if drawable { vk::ImageUsageFlags::COLOR_ATTACHMENT } else { none };
+    let mut output = gpu.image(s.color, s.output, vk::ImageUsageFlags::STORAGE | drawable)?;
     let mut mask = gpu.image(vk::Format::R8_UNORM, s.render, none)?;
     let mut exposure = gpu.image(vk::Format::R32_SFLOAT, [1, 1], none)?;
 
@@ -196,13 +250,14 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
     // that the GPU would slow down in between.
     let fast = std::env::var_os("REPLAY_FAST").is_some();
     let mut times = Vec::new();
+    let mut score = std::env::var_os("REPLAY_SCORE").map(|_| Score::default());
     while t < frames {
-        let (render, jitter) = (s.render_at(t), scene::jitter(t));
+        let (render, jitter) = (s.render_at(t), s.looks_at(t));
         let again = fast && seq > 100;
         if !again {
             for y in 0..s.render[1] {
                 for x in 0..s.render[0] {
-                    let p = scene::at((x as f32 + 0.5 + jitter[0]) / render[0] as f32, (y as f32 + 0.5 + jitter[1]) / render[1] as f32, t);
+                    let p = s.at((x as f32 + 0.5 + jitter[0]) / render[0] as f32, (y as f32 + 0.5 + jitter[1]) / render[1] as f32, t);
                     color.put(x, y, p.color);
                     depth.put(x, y, [if s.depth_inverted() { p.near } else { 1.0 - p.near }; 4]);
                     mask.put(x, y, [f32::from(p.bright > 0.9); 4]);
@@ -210,7 +265,7 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
             }
             for y in 0..motion_size[1] {
                 for x in 0..motion_size[0] {
-                    let p = scene::at((x as f32 + 0.5) / motion_size[0] as f32, (y as f32 + 0.5) / motion_size[1] as f32, t);
+                    let p = s.at((x as f32 + 0.5) / motion_size[0] as f32, (y as f32 + 0.5) / motion_size[1] as f32, t);
                     motion.put(x, y, [p.moved[0] * render[0] as f32 * s.mv_scale[0], p.moved[1] * render[1] as f32 * s.mv_scale[1], 0.0, 0.0]);
                 }
             }
@@ -267,10 +322,16 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
         }
         let picture = output.pixels.bytes();
         println!("frame {t} {drawn} {:08x}", crc32(picture));
+        if let Some(score) = &mut score {
+            score.add(s, t, picture);
+        }
         if let Some(prefix) = dump {
             std::fs::write(format!("{prefix}-{t}.raw"), picture)?;
         }
         t += 1;
+    }
+    if let Some(score) = score {
+        println!("{score}");
     }
     times.sort_by(f32::total_cmp);
     if let (Some(least), Some(most)) = (times.first(), times.last()) {
