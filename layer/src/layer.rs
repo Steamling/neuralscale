@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 struct Instance {
     raw: ash::Instance,
     next: vk::PFN_vkGetInstanceProcAddr,
+    caller: spoof::Caller,
 }
 
 /// What a game said about an image when it made it.
@@ -134,7 +135,7 @@ unsafe extern "system" fn create_instance(info: *const vk::InstanceCreateInfo, a
     }
     let instance = *made;
     let raw = ash::Instance::load_with(|name| pointer(loader::find(name, |n| next(instance, n.as_ptr()))), instance);
-    put(&INSTANCES, loader::owner(instance), Instance { raw, next });
+    put(&INSTANCES, loader::owner(instance), Instance { raw, next, caller: spoof::Caller::of(&*info) });
     rdr2::unlock();
     result
 }
@@ -161,7 +162,7 @@ unsafe extern "system" fn get_physical_device_properties2(physical: vk::Physical
     if let Some(i) = instance_of(physical) {
         (i.raw.fp_v1_1().get_physical_device_properties2)(physical, out);
         if !settings::fixed().own_card {
-            spoof::properties2(&mut *out);
+            spoof::properties2(&mut *out, i.caller);
         }
     }
 }

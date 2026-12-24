@@ -26,25 +26,63 @@ pub fn properties(p: &mut vk::PhysicalDeviceProperties) {
     copy(&mut p.device_name, c"NVIDIA GeForce RTX 2060");
 }
 
-pub unsafe fn properties2(p: &mut vk::PhysicalDeviceProperties2) {
-    properties(&mut p.properties);
-    let mut next = p.p_next.cast::<vk::BaseOutStructure>();
-    while let Some(s) = next.as_mut() {
-        let id = vk::DriverId::NVIDIA_PROPRIETARY;
-        let (name, info) = (c"NVIDIA", c"570.00");
-        if s.s_type == S::PHYSICAL_DEVICE_DRIVER_PROPERTIES {
-            let d = &mut *next.cast::<vk::PhysicalDeviceDriverProperties>();
-            d.driver_id = id;
-            copy(&mut d.driver_name, name);
-            copy(&mut d.driver_info, info);
-        } else if s.s_type == S::PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES {
-            let d = &mut *next.cast::<vk::PhysicalDeviceVulkan12Properties>();
-            d.driver_id = id;
+/// Who made the Vulkan instance: a game, or the library that runs a DirectX game on Vulkan.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Caller {
+    Game,
+    /// Direct3D 8 to 11, and the list of graphics cards every DirectX game sees.
+    Dxvk,
+    /// Direct3D 12.
+    Vkd3d,
+}
+
+impl Caller {
+    pub unsafe fn of(info: &vk::InstanceCreateInfo) -> Caller {
+        let engine = info.p_application_info.as_ref().map(|a| a.p_engine_name).filter(|n| !n.is_null());
+        match engine.map(|n| CStr::from_ptr(n).to_bytes()) {
+            Some(b"DXVK") => Caller::Dxvk,
+            Some(b"vkd3d") => Caller::Vkd3d,
+            _ => Caller::Game,
+        }
+    }
+}
+
+/// DXVK and vkd3d draw differently on a graphics card that works in tiles, as the Adreno does, and
+/// go by the driver to know. So they hear the truth about it, and only the game is told a story:
+/// the card's name comes to it through DXVK, and the driver's through DXVK-NVAPI. That one asks
+/// with DXVK's instance, but for the driver alone, where the other two ask for all of Vulkan 1.2.
+pub unsafe fn properties2(p: &mut vk::PhysicalDeviceProperties2, caller: Caller) {
+    let find = |kind: S| {
+        let mut next = p.p_next.cast::<vk::BaseOutStructure>();
+        while !next.is_null() && (*next).s_type != kind {
+            next = (*next).p_next;
+        }
+        next
+    };
+    let vulkan12 = find(S::PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES).cast::<vk::PhysicalDeviceVulkan12Properties>();
+    let driver = find(S::PHYSICAL_DEVICE_DRIVER_PROPERTIES).cast::<vk::PhysicalDeviceDriverProperties>();
+    let (name, info) = (c"NVIDIA", c"570.00");
+    match vulkan12.as_mut() {
+        Some(_) if caller == Caller::Vkd3d => return,
+        Some(_) if caller == Caller::Dxvk => {
+            let real = p.properties.driver_version;
+            properties(&mut p.properties);
+            p.properties.driver_version = real;
+            return;
+        }
+        Some(d) => {
+            d.driver_id = vk::DriverId::NVIDIA_PROPRIETARY;
             copy(&mut d.driver_name, name);
             copy(&mut d.driver_info, info);
         }
-        next = s.p_next;
+        None => {}
     }
+    if let Some(d) = driver.as_mut() {
+        d.driver_id = vk::DriverId::NVIDIA_PROPRIETARY;
+        copy(&mut d.driver_name, name);
+        copy(&mut d.driver_info, info);
+    }
+    properties(&mut p.properties);
 }
 
 /// How much memory the user wants the game to think the card has.
@@ -102,4 +140,58 @@ pub fn function(name: &CStr) -> vk::PFN_vkVoidFunction {
         _ => return None,
     };
     unsafe { std::mem::transmute::<*const c_void, vk::PFN_vkVoidFunction>(f) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TURNIP: vk::DriverId = vk::DriverId::MESA_TURNIP;
+
+    /// What a caller is told: vendor, driver version, and the driver by both ways to ask for it.
+    fn told(caller: Caller, vulkan12: bool, driver: bool) -> (u32, u32, i32, i32) {
+        let mut v = vk::PhysicalDeviceVulkan12Properties { driver_id: TURNIP, ..Default::default() };
+        let mut d = vk::PhysicalDeviceDriverProperties { driver_id: TURNIP, ..Default::default() };
+        let mut other = vk::PhysicalDeviceIDProperties::default();
+        let mut p = vk::PhysicalDeviceProperties2::default();
+        (p.properties.vendor_id, p.properties.driver_version) = (0x5143, 26);
+        p.p_next = (&raw mut other).cast();
+        if vulkan12 {
+            v.p_next = p.p_next;
+            p.p_next = (&raw mut v).cast();
+        }
+        if driver {
+            d.p_next = p.p_next;
+            p.p_next = (&raw mut d).cast();
+        }
+        unsafe { properties2(&mut p, caller) };
+        (p.properties.vendor_id, p.properties.driver_version, v.driver_id.as_raw(), d.driver_id.as_raw())
+    }
+
+    #[test]
+    fn only_the_game_is_told_a_story() {
+        let (nvidia, turnip) = (vk::DriverId::NVIDIA_PROPRIETARY.as_raw(), TURNIP.as_raw());
+        assert_eq!(told(Caller::Game, true, false), (NVIDIA, DRIVER_VERSION, nvidia, turnip));
+        assert_eq!(told(Caller::Game, false, true), (NVIDIA, DRIVER_VERSION, turnip, nvidia));
+        // DXVK gives the vendor to the game, and needs the driver for itself
+        assert_eq!(told(Caller::Dxvk, true, false), (NVIDIA, 26, turnip, turnip));
+        // DXVK-NVAPI, with DXVK's instance
+        assert_eq!(told(Caller::Dxvk, false, true), (NVIDIA, DRIVER_VERSION, turnip, nvidia));
+        assert_eq!(told(Caller::Vkd3d, true, false), (0x5143, 26, turnip, turnip));
+        // vkd3d looks for the card DXVK named
+        assert_eq!(told(Caller::Vkd3d, false, false), (NVIDIA, DRIVER_VERSION, turnip, turnip));
+    }
+
+    #[test]
+    fn callers_are_known_by_their_engine() {
+        let of = |engine: Option<&CStr>| {
+            let app = vk::ApplicationInfo { p_engine_name: engine.map_or(std::ptr::null(), CStr::as_ptr), ..Default::default() };
+            unsafe { Caller::of(&vk::InstanceCreateInfo { p_application_info: &app, ..Default::default() }) }
+        };
+        assert_eq!(of(Some(c"DXVK")), Caller::Dxvk);
+        assert_eq!(of(Some(c"vkd3d")), Caller::Vkd3d);
+        assert_eq!(of(Some(c"idTech")), Caller::Game);
+        assert_eq!(of(None), Caller::Game);
+        assert_eq!(unsafe { Caller::of(&vk::InstanceCreateInfo::default()) }, Caller::Game);
+    }
 }
