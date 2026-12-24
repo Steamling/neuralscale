@@ -1,0 +1,54 @@
+#### layer: 1
+upscaler
+  memory of type 2
+= 0
+  the game's own: create 1030001, context 0
+  the game's own: create 20001, context 1
+swapchain 0, frame generation 0
+  the game's own: configure 0 with 20002
+  the game's own: dispatch 0 with 20003
+configure 0, dispatch 0
+  the game's own: configure 1 with 20002
+  the game's own: dispatch 1 with 20003
+configure 0, dispatch 0
+configure 0, dispatch 2
+  the game's own: query 1 for 20005
+  the game's own: query for 20005
+  the game's own: query for 4
+0 versions of 20001
+2 versions of 10000
+  the game's own: destroy 1
+destroy = 0
+  1 left
+  0 left
+destroy = 0
+  the game's own: destroy 0
+destroy = 0
+0000000000000000 0000000000000000 0000000000000000
+#### layer: 0
+upscaler
+  memory of type 2
+= 0
+  the game's own: create 1030001, context 0
+  the game's own: create 20001, context 1
+swapchain 0, frame generation 0
+  the game's own: configure 0 with 20002
+  the game's own: dispatch 0 with 20003
+configure 0, dispatch 0
+  the game's own: configure 1 with 20002
+  the game's own: dispatch 1 with 20003
+configure 0, dispatch 0
+configure 0, dispatch 2
+  the game's own: query 1 for 20005
+  the game's own: query for 20005
+  the game's own: query for 4
+0 versions of 20001
+2 versions of 10000
+  the game's own: destroy 1
+destroy = 0
+  1 left
+  0 left
+destroy = 0
+  the game's own: destroy 0
+destroy = 0
+0000000000000000 0000000000000000 0000000000000000

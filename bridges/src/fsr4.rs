@@ -7,6 +7,7 @@ use crate::fsr::{self, Context, Description, Dispatch, MaskRequest, Resource};
 use crate::fsr2_3::mode;
 use crate::interop::Handles;
 use crate::link::Link;
+use crate::original;
 use ash::vk;
 use neuralscale_proto::{api, quality};
 use std::ffi::{c_char, c_void};
@@ -25,6 +26,8 @@ pub struct Header {
 }
 
 mod kind {
+    /// The part that says which effect it belongs to: 0 for what isn't an effect's.
+    pub const EFFECT: u64 = 0xff_0000;
     pub const BACKEND_DX12: u64 = 2;
     pub const BACKEND_VULKAN: u64 = 0x100_0003;
     pub const BACKEND_VULKAN_OLD: u64 = 3;
@@ -176,13 +179,15 @@ unsafe fn chain<'a>(first: *const Header) -> impl Iterator<Item = &'a Header> { 
 unsafe fn as_<T>(header: &Header) -> &T { &*std::ptr::from_ref(header).cast() }
 
 #[no_mangle]
-unsafe extern "system" fn ffxCreateContext(out: *mut *mut Context, first: *const Header, _memory: *const c_void) -> Code {
+unsafe extern "system" fn ffxCreateContext(out: *mut *mut Context, first: *const Header, memory: *const c_void) -> Code {
     if out.is_null() || first.is_null() {
         return BAD_PARAMETER;
     }
     let find = |kinds: &[u64]| chain(first).find(|h| kinds.contains(&h.kind));
-    // frame generation goes through here too, and there is none
-    let Some(about) = find(&[kind::UPSCALE]).map(|h| as_::<Upscale>(h)) else { return NO_PROVIDER };
+    // Frame generation and its swapchain go through here too, and those stay AMD's.
+    let Some(about) = find(&[kind::UPSCALE]).map(|h| as_::<Upscale>(h)) else {
+        return original::ffx().map_or(NO_PROVIDER, |amd| amd.create(out.cast(), first.cast(), memory));
+    };
     let link = if let Some(h) = find(&[kind::BACKEND_VULKAN, kind::BACKEND_VULKAN_OLD]) {
         let given: &BackendVulkan = as_(h);
         Link::vulkan(Handles { device: given.device, physical: given.physical, instance: Default::default() })
@@ -200,21 +205,35 @@ unsafe extern "system" fn ffxCreateContext(out: *mut *mut Context, first: *const
 }
 
 #[no_mangle]
-unsafe extern "system" fn ffxDestroyContext(context: *mut *mut Context, _memory: *const c_void) -> Code {
+unsafe extern "system" fn ffxDestroyContext(context: *mut *mut Context, memory: *const c_void) -> Code {
+    if let Some(amd) = original::owner(context.cast()) {
+        return amd.destroy(context.cast(), memory);
+    }
     if !context.is_null() && !(*context).is_null() {
         drop(Box::from_raw(context.replace(std::ptr::null_mut())));
     }
     OK
 }
 
-/// Settings for AMD's own upscaler and its debug output.
+/// Settings for AMD's own upscaler and its debug output mean nothing here.
 #[no_mangle]
-extern "system" fn ffxConfigure(_: *mut *mut Context, _: *const Header) -> Code { OK }
+unsafe extern "system" fn ffxConfigure(context: *mut *mut Context, first: *const Header) -> Code {
+    original::owner(context.cast()).map_or(OK, |amd| amd.configure(context.cast(), first.cast()))
+}
+
+/// Whether a question is about something other than upscaling.
+unsafe fn is_for_amd(question: *const Header) -> bool {
+    let of = if (*question).kind == kind::VERSIONS { (*question.cast::<Versions>()).of } else { (*question).kind };
+    !matches!(of & kind::EFFECT, 0 | kind::UPSCALE)
+}
 
 #[no_mangle]
-unsafe extern "system" fn ffxQuery(_: *mut *mut Context, first: *mut Header) -> Code {
+unsafe extern "system" fn ffxQuery(context: *mut *mut Context, first: *mut Header) -> Code {
     if first.is_null() {
         return BAD_PARAMETER;
+    }
+    if let Some(amd) = original::owner(context.cast()).or_else(|| is_for_amd(first).then(original::ffx).flatten()) {
+        return amd.query(context.cast(), first.cast());
     }
     let mut at = first;
     let mut code = UNKNOWN_TYPE;
@@ -238,8 +257,7 @@ unsafe fn answer(question: *mut Header) -> Code {
             if q.count.is_null() {
                 return BAD_PARAMETER;
             }
-            const EFFECT: u64 = 0xffff_0000;
-            let known = if q.of & EFFECT == kind::UPSCALE { &VERSIONS[..] } else { &[] };
+            let known = if q.of & kind::EFFECT == kind::UPSCALE { &VERSIONS[..] } else { &[] };
             let room = q.count.read() as usize;
             if room == 0 || (q.ids.is_null() && q.names.is_null()) {
                 q.count.write(known.len() as u64);
@@ -294,6 +312,9 @@ unsafe fn answer(question: *mut Header) -> Code {
 
 #[no_mangle]
 unsafe extern "system" fn ffxDispatch(context: *mut *mut Context, first: *const Header) -> Code {
+    if let Some(amd) = original::owner(context.cast()) {
+        return amd.dispatch(context.cast(), first.cast());
+    }
     let Some(context) = context.as_ref().and_then(|c| c.as_mut()) else { return BAD_PARAMETER };
     let mut code = UNKNOWN_TYPE;
     for work in chain(first) {

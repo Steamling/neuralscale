@@ -9,6 +9,7 @@
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 bridge="$(realpath "$1")" vulkan="$(realpath "$2")"; shift 2
+bridge_file="${bridge}"; [ -f "${bridge}" ] || bridge_file="${bridge}/nvngx.dll"
 headers="${HEADERS:-${XDG_CACHE_HOME:-$HOME/.cache}/neuralscale-headers}"; mkdir -p "${headers}"
 w="$(mktemp -d)"; [ "${KEEP:-0}" = 1 ] && echo "in ${w}" || trap 'rm -rf "${w}"' EXIT
 
@@ -41,7 +42,7 @@ play() {  # $1 name, $2 source, $3 the DLL's name, $4 arguments or -, rest: comp
   # with the layer there, and without
   for layer in 1 0; do
     echo "#### layer: ${layer}"
-    (cd "${w}" && FAKE_LAYER=${layer} WINEDEBUG=-all WINEDLLOVERRIDES="vulkan-1=n" timeout 120 ${WINE:-wine} "./${name}.exe" "${dll}.dll" $([ "${args}" = - ] || echo "${args}") 2>&1) || echo "exit $?"
+    (cd "${w}" && FAKE_LAYER=${layer} WINEDEBUG=-all WINEDLLOVERRIDES="vulkan-1=n${OVERRIDES:-}" timeout 120 ${WINE:-wine} "./${name}.exe" "${dll}.dll" $([ "${args}" = - ] || echo "${args}") 2>&1) || echo "exit $?"
   done | tr -d '\r' > "${out}"
   if [ "${UPDATE:-0}" = 1 ]; then mkdir -p "${expected}"; cp "${out}" "${expected}/"; echo "saved ${name}"
   elif diff -u "${expected}/${name}.txt" "${out}" > "${w}/diff"; then echo "same  ${name}"; good=$((good + 1))
@@ -58,4 +59,14 @@ play fsr4-v4.0.2 fsr4 amd_fidelityfx_vk - -I"${sdk}-v2.0.0/Kits/FidelityFX/api/i
 play xess xess libxess - -I"${headers}/xess/inc"
 play dlss ngx nvngx - -I"${headers}/dlss/include"
 play dlss-old-names ngx nvngx old -I"${headers}/dlss/include"
+
+# The way a game gets it on Steamling: its own library stays where it is, and Wine takes ours.
+api=(-I"${sdk}-v1.1.4/ffx-api/include/ffx_api")
+mkdir -p "${w}/wine/x86_64-windows" "${w}/originals"
+x86_64-w64-mingw32-g++ -shared -static -w "${api[@]}" -o "${w}/originals/amd_fidelityfx_vk_original.dll" "${here}/original.cpp" || exit 1
+cp "${bridge_file}" "${w}/wine/x86_64-windows/amd_fidelityfx_vk.dll"
+printf 'Wine builtin DLL\0' | dd of="${w}/wine/x86_64-windows/amd_fidelityfx_vk.dll" bs=1 seek=64 conv=notrunc status=none
+bridge="${w}/game"; mkdir "${bridge}"; cp "${w}/originals/amd_fidelityfx_vk_original.dll" "${bridge}/amd_fidelityfx_vk.dll"
+export WINEDLLPATH="${w}/wine" OVERRIDES=";amd_fidelityfx_vk=b,n" NEURALSCALE_ORIGINALS="${w}/originals"
+play swap swap amd_fidelityfx_vk - "${api[@]}"
 [ "${UPDATE:-0}" = 1 ] || { echo "${good} the same, ${bad} different"; [ "${bad}" = 0 ]; }
