@@ -40,10 +40,14 @@ dll() {
   # with the compiler's own library inside, since no game has that one
   cargo rustc --release --locked -p neuralscale-bridge --target "${windows}" -- -C target-feature=+crt-static
   install -Dm644 "${target}/${windows}/release/neuralscale_bridge.dll" "${to}/usr/share/neuralscale/dll/nvngx.dll"
-  # games look for the same thing under all of these names
-  for name in _nvngx libxess ffx_fsr2_api_x64 ffx_fsr3upscaler_x64 \
-    amd_fidelityfx_{vk,dx12,upscaler_vk,upscaler_dx12,loader_dx12}; do
-    ln -sf nvngx.dll "${to}/usr/share/neuralscale/dll/${name}.dll"
+  ln -sf nvngx.dll "${to}/usr/share/neuralscale/dll/_nvngx.dll"
+  # AMD's and Intel's libraries come with the game, in its own folder. Wine takes these instead
+  # when WINEDLLPATH leads to them, but only if they carry the mark that its own have.
+  local wine="${to}/usr/share/neuralscale/wine/x86_64-windows"
+  install -Dm644 "${to}/usr/share/neuralscale/dll/nvngx.dll" "${wine}/libxess.dll"
+  printf 'Wine builtin DLL\0' | dd of="${wine}/libxess.dll" bs=1 seek=64 conv=notrunc status=none
+  for name in ffx_fsr2_api_x64 ffx_fsr3upscaler_x64 amd_fidelityfx_{vk,dx12,upscaler_vk,upscaler_dx12,loader_dx12}; do
+    ln -sf libxess.dll "${wine}/${name}.dll"
   done
 }
 

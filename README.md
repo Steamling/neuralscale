@@ -5,7 +5,8 @@
 # NeuralScale for Steamling
 
 Makes Windows games run faster on Snapdragon handhelds: the game draws a smaller picture, and
-NeuralScale turns it into a big, sharp one. It works in games that support NVIDIA DLSS.
+NeuralScale turns it into a big, sharp one. It works in games that support NVIDIA DLSS, and in many
+that support AMD FSR or Intel XeSS.
 
 On Steamling you switch it on in Governor, in the NeuralScale tab. The
 [Governor guide](https://github.com/Steamling/steamling/blob/main/docs/governor.md#neuralscale)
@@ -18,6 +19,18 @@ place of that library:
 
 1. A small DLL answers the game, and passes on each frame with its depth and motion.
 2. A Vulkan layer picks that up and runs one of the upscalers below on the handheld's GPU.
+
+NVIDIA's library is found through Windows, so the DLL goes there. AMD's and Intel's come with the
+game. Those files stay as they are: Wine takes NeuralScale's DLL instead when these are set, and
+what isn't upscaling, such as AMD's frame generation, goes on to the game's own copy.
+
+| Setting | What it does |
+|---|---|
+| `WINEDLLPATH=/usr/share/neuralscale/wine` | Where Wine finds the DLL |
+| `WINEDLLOVERRIDES=libxess=b,n` | Which library it replaces, by the name of the file |
+| `NEURALSCALE_ORIGINALS` | A folder with the game's own copy, with `_original` added to its name. Only AMD's `amd_fidelityfx_...` files need it |
+
+This can't reach a game that has FSR built into its program instead of in a file of its own.
 
 | Upscaler | What it is | Name in the settings |
 |---|---|---|
