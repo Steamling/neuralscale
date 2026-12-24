@@ -89,6 +89,7 @@ Set these in the environment of the game. On Steamling, Governor does it for you
 | `NEURALSCALE_COLOR` | `srgb` or `pq`, for games whose colors come out wrong |
 | `NEURALSCALE_AUTO_EXPOSURE=1` | Measures the brightness itself, for games that come out too dark or too bright |
 | `NEURALSCALE_NO_DISPLAY_MV=1` | For games that smear or ghost when things move |
+| `NEURALSCALE_OWN_CARD=1` | Lets the game see the real graphics card. Without it the game sees an RTX card, which is what makes it offer DLSS |
 | `NEURALSCALE_VRAM_MB` | How much video memory the game gets to see |
 | `NEURALSCALE_RDR2=1` | Lets Red Dead Redemption 2 offer DLSS without an NVIDIA card |
 | `NEURALSCALE_POWER` | `turbo` or `burst`: keeps the NPU fast instead of saving power |

@@ -46,6 +46,8 @@ pub struct Fixed {
     pub not_hdr: bool,
     pub auto_exposure: bool,
     pub no_display_mv: bool,
+    /// The game gets to see the graphics card there is, not an RTX card.
+    pub own_card: bool,
     /// How long the NPU waits for the GPU's part of a frame, and the other way around. The driver
     /// resets a GPU that gets nothing done for half a second, so this has to be a lot shorter,
     /// except to test on a slow computer.
@@ -59,6 +61,7 @@ pub fn fixed() -> &'static Fixed {
         not_hdr: var("COLOR").is_some_and(|c| c == "srgb" || c == "pq"),
         auto_exposure: on("AUTO_EXPOSURE"),
         no_display_mv: on("NO_DISPLAY_MV"),
+        own_card: on("OWN_CARD"),
         npu_wait: Duration::from_millis(var("NPU_WAIT_MS").and_then(|v| v.parse().ok()).unwrap_or(250)),
     })
 }

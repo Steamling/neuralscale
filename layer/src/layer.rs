@@ -134,14 +134,18 @@ unsafe extern "system" fn destroy_instance(instance: vk::Instance, allocator: *c
 unsafe extern "system" fn get_physical_device_properties(physical: vk::PhysicalDevice, out: *mut vk::PhysicalDeviceProperties) {
     if let Some(i) = instance_of(physical) {
         (i.raw.fp_v1_0().get_physical_device_properties)(physical, out);
-        spoof::properties(&mut *out);
+        if !settings::fixed().own_card {
+            spoof::properties(&mut *out);
+        }
     }
 }
 
 unsafe extern "system" fn get_physical_device_properties2(physical: vk::PhysicalDevice, out: *mut vk::PhysicalDeviceProperties2) {
     if let Some(i) = instance_of(physical) {
         (i.raw.fp_v1_1().get_physical_device_properties2)(physical, out);
-        spoof::properties2(&mut *out);
+        if !settings::fixed().own_card {
+            spoof::properties2(&mut *out);
+        }
     }
 }
 
@@ -173,7 +177,7 @@ unsafe extern "system" fn enumerate_device_extensions(physical: vk::PhysicalDevi
         Err(e) => return e,
     };
     for name in spoof::EXTENSIONS {
-        if !all.iter().any(|e| e.extension_name_as_c_str() == Ok(name)) {
+        if !settings::fixed().own_card && !all.iter().any(|e| e.extension_name_as_c_str() == Ok(name)) {
             let mut e = vk::ExtensionProperties { spec_version: 2, ..Default::default() };
             for (to, from) in e.extension_name.iter_mut().zip(name.to_bytes()) {
                 *to = *from as c_char;
