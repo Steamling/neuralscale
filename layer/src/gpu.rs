@@ -764,27 +764,29 @@ impl Timer {
             }
         }
         unsafe { cmd.gpu.dev.cmd_reset_query_pool(cmd.raw, pool.raw, first, Self::PER_SLOT) };
-        self.stamp(cmd, vk::PipelineStageFlags::TOP_OF_PIPE, 0);
+        // the game's own drawing may still be going on, which isn't ours to count
+        self.stamp(cmd, 0);
     }
 
     pub fn end(&mut self, cmd: &Commands) {
-        self.stamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, 1);
+        self.stamp(cmd, 1);
         if self.pending[self.now] == Pending::Nothing {
             self.pending[self.now] = Pending::Frame;
         }
     }
 
     /// Stops counting while the GPU waits for something else.
-    pub fn pause(&mut self, cmd: &Commands) { self.stamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, 2) }
+    pub fn pause(&mut self, cmd: &Commands) { self.stamp(cmd, 2) }
 
     pub fn resume(&mut self, cmd: &Commands) {
-        self.stamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, 3);
+        self.stamp(cmd, 3);
         self.pending[self.now] = Pending::Paused;
     }
 
-    fn stamp(&self, cmd: &Commands, stage: vk::PipelineStageFlags, which: u32) {
+    /// Notes the time when everything up to here is done.
+    fn stamp(&self, cmd: &Commands, which: u32) {
         if let Some(pool) = &self.pool {
-            unsafe { cmd.gpu.dev.cmd_write_timestamp(cmd.raw, stage, pool.raw, self.now as u32 * Self::PER_SLOT + which) }
+            unsafe { cmd.gpu.dev.cmd_write_timestamp(cmd.raw, vk::PipelineStageFlags::BOTTOM_OF_PIPE, pool.raw, self.now as u32 * Self::PER_SLOT + which) }
         }
     }
 }
