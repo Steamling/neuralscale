@@ -11,24 +11,34 @@ layout(set = 0, binding = 1) uniform mediump sampler2D History;
 layout(set = 0, binding = 2) writeonly uniform image2D SceneColorOutput; // the game's own image if it can be written, in any format
 layout(set = 0, binding = 3) uniform sampler2D InputExposure;
 
-// A pixel of the history, out of Qualcomm's YCoCg and reversible tonemap.
-vec3 fetchMu(ivec2 p) {
+// A pixel of the history, as red, green and blue but still from 0 to 1.
+mediump vec3 seen(ivec2 p) {
     mediump vec3 c = texelFetch(History, clamp(p, ivec2(0), ivec2(params.displaySize) - 1), 0).xyz;
     mediump float x_z = c.x - c.z;
-    vec3 rgb = max(vec3(x_z + c.y, c.x + c.z, x_z - c.y), vec3(0.0));
-    float compMax = min(max(rgb.x, max(rgb.y, rgb.z)), 0.9999);
-    return toMuLaw(rgb / ((1.0 + 1.0 / 65504.0) - compMax));
+    return max(vec3(x_z + c.y, c.x + c.z, x_z - c.y), vec3(0.0));
 }
+
+// The inverse of Qualcomm's reversible tonemap: how much brighter it really is.
+float undo(mediump vec3 c) {
+    float most = max(c.r, max(c.g, c.b));
+    return 1.0 / ((1.0 + 1.0 / 65504.0) - min(most, 0.9999));
+}
+
+mediump float luma(mediump vec3 c) { return dot(c, vec3(0.25, 0.5, 0.25)); }
 
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (p.x >= int(params.displaySize.x) || p.y >= int(params.displaySize.y)) return;
-    vec3 b = fetchMu(p + ivec2(0, -1));
-    vec3 d = fetchMu(p + ivec2(-1, 0));
-    vec3 e = fetchMu(p);
-    vec3 f = fetchMu(p + ivec2(1, 0));
-    vec3 h = fetchMu(p + ivec2(0, 1));
-    vec3 c = fromMuLaw(e + rcas(b, d, e, f, h, clamp(params.sharpness, 0.0, 1.0))) / getExposure(InputExposure);
+    mediump vec3 c = seen(p), n0 = seen(p + ivec2(0, -1)), n1 = seen(p + ivec2(-1, 0)), n2 = seen(p + ivec2(1, 0)), n3 = seen(p + ivec2(0, 1));
+    vec3 now = c * undo(c);
+    float mine = luma(c) * undo(c);
+    vec4 lumas = vec4(luma(n0), luma(n1), luma(n2), luma(n3)) * vec4(undo(n0), undo(n1), undo(n2), undo(n3));
+    // a mu-law curve
+    mediump vec4 around = 0.1174 * log(1.0 + 150.0 * lumas);
+    float e = 0.1174 * log(1.0 + 150.0 * mine);
+    float sharper = max((exp(8.51788 * (e + rcas(around, e, clamp(params.sharpness, 0.0, 1.0)))) - 1.0) / 150.0, 0.0);
+    // The color goes along with the brightness.
+    now *= sharper / (max(mine, 1e-5) * getExposure(InputExposure));
     ivec2 to = p + unpackBase(params.out_base);
-    imageStore(SceneColorOutput, to, vec4(clamp(c, vec3(0.0), vec3(64000.0)), 1.0));
+    imageStore(SceneColorOutput, to, vec4(min(now, vec3(64000.0)), 1.0));
 }

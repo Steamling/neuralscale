@@ -35,9 +35,9 @@ float getExposure() {
     return clamp(e, 1e-4, 1e4);
 }
 
-vec3 fetchMu(ivec2 p, ivec2 lim, float e) {
-    return toMuLaw(max(texelFetch(u_in_img, clamp(p, ivec2(0), lim), 0).rgb, vec3(0.0)) * e);
-}
+vec3 seen(ivec2 p, ivec2 lim) { return clamp(texelFetch(u_in_img, clamp(p, ivec2(0), lim), 0).rgb, vec3(0.0), vec3(64000.0)); }
+
+float luma(vec3 c) { return dot(c, vec3(0.25, 0.5, 0.25)); }
 
 void main() {
     ivec2 sp = ivec2(gl_GlobalInvocationID.xy);
@@ -45,20 +45,18 @@ void main() {
     ivec2 lim = ivec2(int(pc.ow) - 1, int(pc.oh) - 1);
     ivec2 to = sp + ivec2(int(pc.out_base & 0xFFFFu), int(pc.out_base >> 16u));
 
+    vec3 c = seen(sp, lim);
     float sharp = clamp(pc.u_sharp, 0.0, 1.0);
-    if (sharp < 0.01) {
-        imageStore(u_out_img, to, vec4(clamp(texelFetch(u_in_img, sp, 0).rgb, vec3(0.0), vec3(64000.0)), 1.0));
-        return;
+    if (sharp >= 0.01) {
+        float expo = getExposure();
+        vec4 lumas = vec4(luma(seen(sp + ivec2(0, -1), lim)), luma(seen(sp + ivec2(-1, 0), lim)), luma(seen(sp + ivec2(1, 0), lim)), luma(seen(sp + ivec2(0, 1), lim))) * expo;
+        float mine = luma(c) * expo;
+        // a mu-law curve
+        mediump vec4 around = 0.1174 * log(1.0 + 150.0 * lumas);
+        float e = 0.1174 * log(1.0 + 150.0 * mine);
+        float sharper = max((exp(8.51788 * (e + rcas(around, e, sharp))) - 1.0) / 150.0, 0.0);
+        // The color goes along with the brightness.
+        c = min(c * (sharper / max(mine, 1e-5)), vec3(64000.0));
     }
-
-    float eff_expo = getExposure();
-    vec3 b = fetchMu(sp + ivec2(0, -1), lim, eff_expo);
-    vec3 d = fetchMu(sp + ivec2(-1, 0), lim, eff_expo);
-    vec3 e = fetchMu(sp, lim, eff_expo);
-    vec3 f = fetchMu(sp + ivec2(1, 0), lim, eff_expo);
-    vec3 h = fetchMu(sp + ivec2(0, 1), lim, eff_expo);
-
-    vec3 pix = e + rcas(b, d, e, f, h, sharp);
-    vec3 fc = clamp(fromMuLaw(pix) / max(eff_expo, 1e-6), vec3(0.0), vec3(64000.0));
-    imageStore(u_out_img, to, vec4(fc, 1.0));
+    imageStore(u_out_img, to, vec4(c, 1.0));
 }
