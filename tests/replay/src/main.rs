@@ -8,7 +8,8 @@
 //! `NEURALSCALE` says what it upscales with. `compare.sh` runs two builds of the layer on the same
 //! frames. With `REPLAY_DRY=1` the frames are recorded but never run on the GPU. With
 //! `REPLAY_SCORE=1` it says how close the pictures come to ones drawn at full size, which only
-//! means something for the scenarios with a street in them: `still`, `stroll`, `run` and so on.
+//! means something for the scenarios on a street or a road: `still`, `stroll`, `drive` and so on.
+//! `REPLAY_IDEAL` is a folder to keep those in, so that they're only drawn once.
 //! `REPLAY_DRAWABLE=1` or `0` says whether the game's output can be drawn into, and `REPLAY_MAP2=1`
 //! has memory mapped with `vkMapMemory2KHR`, as Wine does for a game that turned that on. With
 //! `REPLAY_HURT=NUMBER` the first half of the frames say things about themselves that can't be true,
@@ -158,25 +159,34 @@ struct Score {
     /// The mean square of that for each frame, and of how much it changed since the one before.
     wrong: Vec<f32>,
     restless: Vec<f32>,
+    /// Where the ideal pictures are kept, since they take longer than all the rest.
+    kept: Option<std::path::PathBuf>,
 }
 
 impl Score {
-    fn add(&mut self, s: &Scenario, t: u32, picture: &[u8]) {
-        let size = scene::bytes(s.color);
-        let row = |(y, row): (usize, &[u8])| -> Vec<f32> {
-            let difference = |(x, pixel): (usize, &[u8])| {
-                let (is, ideal) = (scene::as_seen(&scene::read(s.color, pixel)), s.ideal(x as u32, y as u32, t));
-                std::array::from_fn::<_, 3, _>(|c| is[c] - ideal[c])
-            };
-            row.chunks_exact(size).enumerate().flat_map(difference).collect()
-        };
-        // working out the ideal picture takes longest, so every processor gets a share of the rows
-        let rows: Vec<_> = picture.chunks_exact(size * s.output[0] as usize).enumerate().collect();
+    /// The ideal picture, from 0 to 65535.
+    fn ideal(&self, s: &Scenario, t: u32) -> Vec<u16> {
+        let file = self.kept.as_ref().map(|folder| folder.join(format!("{}-{t}.ideal", s.name)));
+        let [w, h] = s.output;
+        if let Some(bytes) = file.as_ref().and_then(|f| std::fs::read(f).ok()).filter(|b| b.len() == (w * h * 6) as usize) {
+            return bytes.chunks_exact(2).map(|b| u16::from_ne_bytes([b[0], b[1]])).collect();
+        }
+        let rows: Vec<u32> = (0..h).collect();
         let share = rows.len().div_ceil(std::thread::available_parallelism().map_or(1, usize::from));
-        let now: Vec<f32> = std::thread::scope(|scope| {
-            let parts: Vec<_> = rows.chunks(share).map(|part| scope.spawn(|| part.iter().copied().flat_map(row).collect::<Vec<_>>())).collect();
+        let row = |y: u32| (0..w).flat_map(move |x| s.ideal(x, y, t).map(|c| (c.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16));
+        let all: Vec<u16> = std::thread::scope(|scope| {
+            let parts: Vec<_> = rows.chunks(share).map(|part| scope.spawn(move || part.iter().copied().flat_map(row).collect::<Vec<_>>())).collect();
             parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
         });
+        if let Some(file) = file {
+            let _ = std::fs::write(file, all.iter().flat_map(|v| v.to_ne_bytes()).collect::<Vec<_>>());
+        }
+        all
+    }
+
+    fn add(&mut self, s: &Scenario, t: u32, picture: &[u8]) {
+        let seen = picture.chunks_exact(scene::bytes(s.color)).flat_map(|pixel| scene::as_seen(&scene::read(s.color, pixel)));
+        let now: Vec<f32> = seen.zip(self.ideal(s, t)).map(|(is, ideal)| is - f32::from(ideal) / 65535.0).collect();
         let mean = |sum: f32| sum / now.len() as f32;
         self.wrong.push(mean(now.iter().map(|d| d * d).sum()));
         if !self.last.is_empty() {
@@ -273,7 +283,7 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
     // that the GPU would slow down in between.
     let fast = std::env::var_os("REPLAY_FAST").is_some();
     let mut times = Vec::new();
-    let mut score = std::env::var_os("REPLAY_SCORE").map(|_| Score::default());
+    let mut score = std::env::var_os("REPLAY_SCORE").map(|_| Score { kept: std::env::var_os("REPLAY_IDEAL").map(Into::into), ..Default::default() });
     let mut hurt = std::env::var("REPLAY_HURT").ok().and_then(|n| n.parse().ok()).map(hurt::Hurt::new);
     while t < frames {
         let (render, jitter) = (s.render_at(t), s.looks_at(t));
@@ -287,9 +297,11 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
                     mask.put(x, y, [f32::from(p.bright > 0.9); 4]);
                 }
             }
+            // a game draws these along with the rest, so they're of what its depth is of
+            let aside = if s.motion_with_depth() { jitter } else { [0.0; 2] };
             for y in 0..motion_size[1] {
                 for x in 0..motion_size[0] {
-                    let p = s.at((x as f32 + 0.5) / motion_size[0] as f32, (y as f32 + 0.5) / motion_size[1] as f32, t);
+                    let p = s.at((x as f32 + 0.5 + aside[0]) / motion_size[0] as f32, (y as f32 + 0.5 + aside[1]) / motion_size[1] as f32, t);
                     motion.put(x, y, [p.moved[0] * render[0] as f32 * s.mv_scale[0], p.moved[1] * render[1] as f32 * s.mv_scale[1], 0.0, 0.0]);
                 }
             }

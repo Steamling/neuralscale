@@ -3,6 +3,16 @@
 use ash::vk::Format as F;
 use neuralscale_proto::{api, flag, quality, Frame};
 
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    /// Just a pattern with a disc in front, which says nothing about how good a picture is.
+    Pattern,
+    /// Past a wall, at that many pixels of the output a frame.
+    Street(f32),
+    /// Down a road, that many meters a frame.
+    Road(f32),
+}
+
 pub struct Scenario {
     pub name: &'static str,
     pub render: [u32; 2],
@@ -23,8 +33,8 @@ pub struct Scenario {
     smaller: Option<u32>,
     pub mask: bool,
     pub exposure: bool,
-    /// How the camera goes along the street, in pixels of the output a frame. None is the other scene.
-    street: Option<f32>,
+    /// Where it is.
+    place: Place,
     /// The render's size changes every other frame, as with a dynamic resolution.
     dynamic: bool,
 }
@@ -49,7 +59,7 @@ const PLAIN: Scenario = Scenario {
     smaller: None,
     mask: false,
     exposure: false,
-    street: None,
+    place: Place::Pattern,
     dynamic: false,
 };
 
@@ -57,7 +67,7 @@ const STREET: Scenario = Scenario { render: [480, 270], output: [960, 540], flag
 
 const LARGE_MOTION: u32 = flag::HDR | flag::DISPLAY_RES_MV | flag::MV_JITTERED | flag::AUTO_EXPOSURE;
 
-pub const SCENARIOS: [Scenario; 17] = [
+pub const SCENARIOS: [Scenario; 20] = [
     Scenario { name: "perf", flags: flag::HDR | flag::DEPTH_INVERTED, quality: quality::PERFORMANCE, sharpness: 0.4, ..PLAIN },
     Scenario { name: "quality", render: [426, 240], color: SCREEN, flags: flag::SHARPEN, api: api::DLSS_DX12, quality: quality::QUALITY, sharpness: 0.8, mv_scale: [-1.0, 1.0], ..PLAIN },
     Scenario {
@@ -119,18 +129,23 @@ pub const SCENARIOS: [Scenario; 17] = [
         ..PLAIN
     },
     Scenario { name: "native", render: [640, 360], quality: quality::NATIVE, ..PLAIN },
-    Scenario { name: "still", street: Some(0.0), ..STREET },
-    Scenario { name: "stroll", street: Some(1.37), ..STREET },
-    Scenario { name: "run", street: Some(13.3), ..STREET },
-    Scenario { name: "strollquality", render: [640, 360], quality: quality::QUALITY, street: Some(1.37), ..STREET },
-    Scenario { name: "dynamic", render: [640, 360], quality: quality::QUALITY, street: Some(1.37), dynamic: true, ..STREET },
-    Scenario { name: "strollultra", render: [320, 180], quality: quality::ULTRA_PERFORMANCE, street: Some(1.37), ..STREET },
+    Scenario { name: "still", place: Place::Street(0.0), ..STREET },
+    Scenario { name: "stroll", place: Place::Street(1.37), ..STREET },
+    Scenario { name: "run", place: Place::Street(13.3), ..STREET },
+    Scenario { name: "strollquality", render: [640, 360], quality: quality::QUALITY, place: Place::Street(1.37), ..STREET },
+    Scenario { name: "dynamic", render: [640, 360], quality: quality::QUALITY, place: Place::Street(1.37), dynamic: true, ..STREET },
+    Scenario { name: "strollultra", render: [320, 180], quality: quality::ULTRA_PERFORMANCE, place: Place::Street(1.37), ..STREET },
+    Scenario { name: "drive", place: Place::Road(0.11), ..STREET },
+    Scenario { name: "drivequality", render: [640, 360], quality: quality::QUALITY, place: Place::Road(0.11), ..STREET },
+    Scenario { name: "race", place: Place::Road(0.6), ..STREET },
 ];
 
 impl Scenario {
     pub fn depth_inverted(&self) -> bool { self.flags & flag::DEPTH_INVERTED != 0 }
 
-    pub fn output_drawable(&self) -> bool { self.street.is_some() || self.mask }
+    pub fn output_drawable(&self) -> bool { self.place != Place::Pattern || self.mask }
+
+    pub fn motion_with_depth(&self) -> bool { self.place != Place::Pattern }
 
     pub fn motion_size(&self) -> [u32; 2] { if self.flags & flag::DISPLAY_RES_MV != 0 { self.output } else { self.render } }
 
@@ -144,15 +159,21 @@ impl Scenario {
     }
 
     /// What's at a place in the picture, both from 0 to 1.
-    pub fn at(&self, x: f32, y: f32, t: u32) -> Point { self.street.map_or_else(|| at(x, y, t), |speed| street(x, y, t, speed / self.output[0] as f32)) }
+    pub fn at(&self, x: f32, y: f32, t: u32) -> Point {
+        match self.place {
+            Place::Pattern => at(x, y, t),
+            Place::Street(speed) => street(x, y, t, speed / self.output[0] as f32),
+            Place::Road(speed) => road(x, y, t, speed),
+        }
+    }
 
     /// Where in its pixels a frame looks, from the middle of each. A game tells its upscaler which
     /// way it moved the picture, so that's the other way around.
-    pub fn looks_at(&self, t: u32) -> [f32; 2] { if self.street.is_some() { self.jitter(t).map(|j| -j) } else { self.jitter(t) } }
+    pub fn looks_at(&self, t: u32) -> [f32; 2] { if self.place != Place::Pattern { self.jitter(t).map(|j| -j) } else { self.jitter(t) } }
 
-    /// The street has as many places to look from as a game would, the rest only eight.
+    /// The pattern has only eight places to look from, the rest as many as a game would.
     fn jitter(&self, t: u32) -> [f32; 2] {
-        if self.street.is_none() {
+        if self.place == Place::Pattern {
             return jitter(t);
         }
         let ratio = self.output[0] as f32 / self.render[0] as f32;
@@ -286,6 +307,102 @@ fn street(x: f32, y: f32, t: u32, speed: f32) -> Point {
     }
     let shade = 0.6 + 0.4 * any(along.floor(), row);
     point([0.42 * shade, 0.16 * shade, 0.12 * shade], 0.06)
+}
+
+/// A road between houses, seen from a car that sways a little. Everything moves by its own amount
+/// here, the ground gets finer than a pixel far away, and a fence keeps hiding and showing what's
+/// behind it. A wheel rolls ahead, and there's rain, which a game says nothing about.
+fn road(x: f32, y: f32, t: u32, speed: f32) -> Point {
+    const TAN: f32 = 0.6;
+    const WIDE: f32 = 16.0 / 9.0;
+    let time = t as f32;
+    let eye = |t: f32| ([0.5 * (t * 0.02).sin(), 1.6 + 0.03 * (t * 0.3).sin(), speed * t], 0.06 * (t * 0.04).sin());
+    let ([ex, ey, ez], turn) = eye(time);
+    let (sin, cos) = turn.sin_cos();
+    let (rx, ry) = ((x - 0.5) * 2.0 * WIDE * TAN, (0.5 - y) * 2.0 * TAN);
+    let ray = [rx * cos + sin, ry, cos - rx * sin];
+    // where a place in the world was on the screen a frame ago
+    let before = |p: [f32; 3]| {
+        let ([ex, ey, ez], turn) = eye(time - 1.0);
+        let (sin, cos) = turn.sin_cos();
+        let (dx, dy, dz) = (p[0] - ex, p[1] - ey, p[2] - ez);
+        let (cx, cz) = (dx * cos - dz * sin, dx * sin + dz * cos);
+        [0.5 + cx / cz / (2.0 * WIDE * TAN), 0.5 - dy / cz / (2.0 * TAN)]
+    };
+    let place = |far: f32| [ex + ray[0] * far, ey + ray[1] * far, ez + ray[2] * far];
+    let mut nearest = f32::INFINITY;
+    // the sky, with a low sun in it
+    let sun = (rx - 0.45) * (rx - 0.45) + (ry - 0.3) * (ry - 0.3);
+    let mut color = if sun < 0.002 { [18.0, 14.0, 8.0] } else { [0.5 + 0.3 * ry, 0.6 + 0.4 * ry, 1.1 + 0.3 * ry] };
+    let mut was = before(place(1e5));
+    let mut hit = |far: f32, c: [f32; 3], w: [f32; 2]| {
+        if far < nearest {
+            (nearest, color, was) = (far, c, w);
+        }
+    };
+    if ray[1] < -1e-4 {
+        let far = -ey / ray[1];
+        let p = place(far);
+        let c = if p[0].abs() < 0.09 && (p[2] / 6.0).rem_euclid(1.0) < 0.5 {
+            [1.1, 1.0, 0.7]
+        } else if p[0].abs() < 4.0 {
+            [0.1 + 0.08 * any((p[0] * 14.0).floor(), (p[2] * 14.0).floor()); 3]
+        } else {
+            let g = 0.2 + 0.5 * any((p[0] * 20.0).floor(), (p[2] * 20.0).floor());
+            [0.2 * g, 0.5 * g, 0.12 * g]
+        };
+        hit(far, c, before(p));
+    }
+    for side in [-1.0f32, 1.0] {
+        // houses, some windows lit
+        let far = (side * 9.0 - ex) / ray[0];
+        if far > 0.0 {
+            let p = place(far);
+            let (u, v) = ((p[2] / 2.5).rem_euclid(1.0), (p[1] / 2.2).rem_euclid(1.0));
+            let house = (p[2] / 15.0).floor();
+            if (0.0..5.0 + 5.0 * any(house, side + 3.0)).contains(&p[1]) {
+                let lit = any((p[2] / 2.5).floor(), (p[1] / 2.2).floor() + 10.0 * side) > 0.7;
+                let c = if (0.25..0.75).contains(&u) && (0.2..0.8).contains(&v) {
+                    if (u - 0.5).abs() < 0.015 { [0.7; 3] } else if lit { [5.0, 3.6, 1.6] } else { [0.05, 0.07, 0.1] }
+                } else {
+                    let plank = if (p[1] * 5.0).rem_euclid(1.0) < 0.1 { 0.6 } else { 1.0 };
+                    [(0.4 + 0.4 * any(house, side)) * plank, 0.35 * plank, 0.3 * plank]
+                };
+                hit(far, c, before(p));
+            }
+        }
+        // the fence: posts and two rails
+        let far = (side * 4.6 - ex) / ray[0];
+        if far > 0.0 {
+            let p = place(far);
+            let post = (p[2] / 1.5).rem_euclid(1.0) < 0.05 && p[1] < 1.2;
+            if p[1] > 0.0 && (post || (p[1] - 1.1).abs() < 0.02 || (p[1] - 0.6).abs() < 0.02) {
+                hit(far, [0.8, 0.78, 0.7], before(p));
+            }
+        }
+    }
+    // the wheel, standing across the road
+    let wheel = |t: f32| [1.5 * (t * 0.05).sin(), 0.9, speed * t + 7.0 + (t * 0.08).sin()];
+    let (now, then, spin) = (wheel(time), wheel(time - 1.0), 0.09f32);
+    let far = (now[2] - ez) / ray[2];
+    let p = place(far);
+    let (dx, dy) = (p[0] - now[0], p[1] - now[1]);
+    let from_hub = dx.hypot(dy);
+    if far > 0.0 && from_hub < 0.9 {
+        let angle = dy.atan2(dx) - spin * time;
+        let spoke = (angle * 10.0 / std::f32::consts::TAU).rem_euclid(1.0) < 0.14;
+        if from_hub > 0.75 || from_hub < 0.15 || spoke {
+            let back = dy.atan2(dx) - spin;
+            let w = before([then[0] + from_hub * back.cos(), then[1] + from_hub * back.sin(), then[2]]);
+            hit(far, if from_hub > 0.75 { [0.7, 0.1, 0.08] } else { [0.9, 0.9, 0.95] }, w);
+        }
+    }
+    // rain, in the way of everything
+    let (column, fall) = ((x * 260.0).floor(), y * 9.0 - time * 1.7);
+    if any(column, fall.floor() + 7.0 * column) > 0.985 && (x * 260.0).rem_euclid(1.0) < 0.2 {
+        color = color.map(|c| 0.6 * c + 0.35);
+    }
+    Point { color: [color[0], color[1], color[2], 1.0], moved: [was[0] - x, was[1] - y], near: 0.1 / nearest.max(0.1), bright: color[0] }
 }
 
 /// A striped background sliding right, with a disc in front moving the other way.
