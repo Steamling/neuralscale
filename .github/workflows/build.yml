@@ -27,9 +27,9 @@ jobs:
             nm -D --defined-only "$so" | grep -qw vkNegotiateLoaderLayerInterfaceVersion
           done
           python3 -c 'import json,sys; [json.load(open(f)) for f in sys.argv[1:]]' out/usr/share/vulkan/explicit_layer.d/*.json
-          for source in layer/shaders/*.comp; do
+          for source in layer/shaders/*.{comp,vert,frag}; do
             glslangValidator -V --target-env vulkan1.1 -o shader.spv "$source"
-            cmp shader.spv "assets/$(basename "$source" .comp).spv"
+            cmp shader.spv "assets/$(basename "${source%.*}").spv"
           done
       - name: Test
         env:
