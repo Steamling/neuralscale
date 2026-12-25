@@ -144,6 +144,7 @@ impl Image {
 
     pub fn raw(&self) -> vk::Image { self.image.raw }
     pub fn view(&self) -> vk::ImageView { self.view.raw }
+    pub fn size(&self) -> (u32, u32) { (self.w, self.h) }
 }
 
 /// A buffer of our own.

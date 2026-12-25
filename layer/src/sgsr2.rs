@@ -4,7 +4,7 @@
 //! last writes the game's image.
 
 use crate::gpu::{bind, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Image, Old, Pass, Timer, Use, Views, SLOTS, STORAGE, TEXTURE, UNIFORM};
-use crate::inputs::{Done, Inputs, Job, Params, Reason, Samplers, Steady, Targets};
+use crate::inputs::{room, Done, Inputs, Job, Params, Reason, Samplers, Steady, Targets};
 use crate::upscaler::Engine;
 use crate::say;
 use neuralscale_proto::flag;
@@ -34,15 +34,19 @@ struct Settings {
     sharpness: f32,
     output_origin: u32,
     pad: u32,
+    /// The size of the render a frame ago.
+    last_render: [u32; 2],
+    /// The size of `Small`'s images.
+    room_inv: [f32; 2],
 }
 
-const _: () = assert!(size_of::<Settings>() == 96);
+const _: () = assert!(size_of::<Settings>() == 112);
 
 /// In `Settings::flags`, next to those of `Params`: nothing follows the third pass, so it's the one
 /// that writes the game's image.
 const LAST_PASS: u32 = 1 << 6;
 
-/// The images that go with one render size.
+/// The images that are as big as the render, or as it was at its biggest.
 struct Small {
     packed: Image,
     motion: Image,
@@ -69,6 +73,7 @@ pub struct Sgsr2 {
     samplers: Samplers,
     steady: Steady,
     reset: bool,
+    last_render: (u32, u32),
     frames: u64,
     /// The slots whose sets still name the images from before the size changed. Only a slot's own
     /// turn is a safe time to change that.
@@ -108,6 +113,7 @@ impl Sgsr2 {
             samplers,
             steady: Steady::default(),
             reset: true,
+            last_render: (1, 1),
             frames: 0,
             stale: [false; SLOTS],
             old: Old::default(),
@@ -117,8 +123,10 @@ impl Sgsr2 {
 
     /// Makes the images for these sizes, unless they're there already.
     fn resize(&mut self, render: (u32, u32), output: (u32, u32)) -> Option<()> {
-        let small_fits = self.small.as_ref().is_some_and(|s| (s.packed.w, s.packed.h) == render);
-        let history_fits = self.history.as_ref().is_some_and(|h| (h[0].w, h[0].h) == output);
+        let history_fits = self.history.as_ref().is_some_and(|h| h[0].size() == output);
+        let had = self.small.as_ref().map(|s| &s.packed);
+        let (w, h) = room(had.filter(|_| history_fits), render);
+        let small_fits = had.is_some_and(|i| i.size() == (w, h));
         if small_fits && history_fits {
             return Some(());
         }
@@ -131,15 +139,14 @@ impl Sgsr2 {
         type U = vk::ImageUsageFlags;
         let kept = U::SAMPLED | U::STORAGE | U::TRANSFER_DST;
         if !small_fits {
-            let make = |format| Image::new(gpu, render.0, render.1, format, kept);
+            let make = |format| Image::new(gpu, w, h, format, kept);
             self.small = Some(Small { packed: make(packed)?, motion: make(hdr)?, trust: make(hdr)?, luma: [make(packed)?, make(packed)?] });
         }
         if !history_fits {
             let make = || Image::new(gpu, output.0, output.1, hdr, kept);
             self.history = Some([make()?, make()?]);
+            self.reset = true;
         }
-        self.reset = true;
-
         say!(INFO, "SGSR 2: {}x{} to {}x{}", render.0, render.1, output.0, output.1);
         Some(())
     }
@@ -200,7 +207,7 @@ impl Engine for Sgsr2 {
         let now = slot % 2;
         let before = now ^ 1;
         cmd.clear_if_fresh(&mut self.empty, Use::READ);
-        let reset = std::mem::take(&mut self.reset) || !history[before].ready || !small.luma[before].ready || job.flag(flag::RESET);
+        let reset = std::mem::take(&mut self.reset) || !history[before].ready || job.flag(flag::RESET);
         cmd.clear_if_fresh(&mut small.luma[before], Use::READ);
         cmd.clear_if_fresh(&mut history[before], Use::READ);
 
@@ -245,6 +252,8 @@ impl Engine for Sgsr2 {
             sharpness,
             output_origin: target.origin,
             pad: 0,
+            last_render: std::mem::replace(&mut self.last_render, render).into(),
+            room_inv: inverse(small.packed.size().into()),
         };
         self.settings[slot].write(0, bytes(&settings));
         self.timer.begin(&cmd);

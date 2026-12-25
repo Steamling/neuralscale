@@ -242,6 +242,13 @@ impl Samplers {
     }
 }
 
+/// How big the images that hold a render have to be, going by one there is. Games with a dynamic
+/// resolution change the size of theirs all the time, so these only ever grow.
+pub fn room(had: Option<&Image>, render: (u32, u32)) -> (u32, u32) {
+    let had = had.map_or((0, 0), Image::size);
+    (had.0.max(render.0), had.1.max(render.1))
+}
+
 /// Formats a compute shader can write a finished picture in.
 fn writable(format: vk::Format) -> bool {
     use vk::Format as F;

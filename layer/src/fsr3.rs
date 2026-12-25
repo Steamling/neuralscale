@@ -2,7 +2,7 @@
 //! accumulate (blend with the history at the output size) and RCAS (sharpen, into the game's image).
 
 use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Old, Pass, Timer, Use, Views, SLOTS, STORAGE, TEXTURE};
-use crate::inputs::{Done, Inputs, Job, Params, Reason, Samplers, Steady, Targets};
+use crate::inputs::{room, Done, Inputs, Job, Params, Reason, Samplers, Steady, Targets};
 use crate::upscaler::Engine;
 use crate::say;
 use neuralscale_proto::flag;
@@ -10,7 +10,7 @@ use ash::vk;
 use std::path::Path;
 use std::sync::Arc;
 
-/// The images that go with one render size.
+/// The images that are as big as the render, or as it was at its biggest.
 struct Small {
     motion: Image,
     locks: Image,
@@ -75,8 +75,10 @@ impl Fsr3 {
 
     /// Makes the images for these sizes, unless they're there already.
     fn resize(&mut self, render: (u32, u32), output: (u32, u32)) -> Option<()> {
-        let small_fits = self.small.as_ref().is_some_and(|s| (s.motion.w, s.motion.h) == render);
-        let history_fits = self.history.as_ref().is_some_and(|h| (h[0].w, h[0].h) == output);
+        let history_fits = self.history.as_ref().is_some_and(|h| h[0].size() == output);
+        let had = self.small.as_ref().map(|s| &s.motion);
+        let (w, h) = room(had.filter(|_| history_fits), render);
+        let small_fits = had.is_some_and(|i| i.size() == (w, h));
         if small_fits && history_fits {
             return Some(());
         }
@@ -88,7 +90,7 @@ impl Fsr3 {
         let hdr = vk::Format::R16G16B16A16_SFLOAT;
         let kept = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_DST;
         if !small_fits {
-            let make = |format| Image::new(gpu, render.0, render.1, format, kept);
+            let make = |format| Image::new(gpu, w, h, format, kept);
             self.small = Some(Small { motion: make(vk::Format::R16G16_SFLOAT)?, locks: make(hdr)? });
         }
         if !history_fits {

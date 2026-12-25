@@ -1,29 +1,12 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 // Qualcomm Snapdragon Game Super Resolution 2 (SGSR 2) — 3-Pass Compute: Pass 1 (Convert)
 // Based directly on official quic/snapdragon-gsr sgsr/v2/include/glsl_3_pass_cs/sgsr2_convert.comp
 // (Copyright (c) 2024, Qualcomm Innovation Center, Inc. SPDX-License-Identifier: BSD-3-Clause)
 // Changed to take what PC games give DLSS and FSR (full-screen motion vectors, reversed depth, a reactive mask, exposure, parts of images).
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-layout(std140, set = 0, binding = 0) uniform Params {
-    uvec2 renderSize;
-    uvec2 displaySize;
-    vec2  renderSizeRcp;
-    vec2  displaySizeRcp;
-    vec2  jitterOffset;
-    vec2  mvScale;
-    vec2  jitterCancel;
-    float preExposure;
-    float cameraFovAngleHor;
-    uint  flags;      // bit0: has_depth, 1: depth_inv, 2: disp_res_mv, 3: reset, 4: has_reactive, 5: has_expo_tex, 6: last_pass
-    uint  col_base;   // subrect_x | (subrect_y << 16)
-    uint  dep_base;
-    uint  mv_base;
-    uint  react_base;
-    float sharpness;
-    uint  out_base;
-    uint  pad0;
-} params;
+#include "sgsr2.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2D InputColor;
 layout(set = 0, binding = 2) uniform sampler2D InputDepth;
@@ -32,19 +15,6 @@ layout(set = 0, binding = 4) uniform sampler2D InputReactive;
 layout(set = 0, binding = 5) uniform sampler2D InputExposure;
 layout(set = 0, binding = 6, r32ui)   writeonly uniform uimage2D YCoCgColor;
 layout(set = 0, binding = 7, rgba16f) writeonly uniform image2D  MotionDepthAlphaBuffer;
-
-ivec2 unpackBase(uint b) {
-    return ivec2(int(b & 0xFFFFu), int(b >> 16u));
-}
-
-float getExposure() {
-    float e = params.preExposure;
-    if ((params.flags & 32u) != 0u) {
-        float te = texelFetch(InputExposure, ivec2(0), 0).r;
-        if (!isnan(te) && !isinf(te) && te > 1e-4 && te < 1e4) e *= te;
-    }
-    return clamp(e, 1e-4, 1e4);
-}
 
 vec3 safeColor(vec3 c) {
     if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
@@ -109,7 +79,7 @@ void main() {
     vec2 motion      = -2.0 * vel_dilated;
 
     // Qualcomm SGSR 2 reversible max-RGB tonemap + 11-11-10 YCoCg packing into R32UI
-    float eff_expo = getExposure();
+    float eff_expo = getExposure(InputExposure);
     vec3 Colorrgb = safeColor(texelFetch(InputColor, clamp(c_base + p, ivec2(0), col_sz - ivec2(1)), 0).xyz) * eff_expo;
     Colorrgb /= vec3(max(max(Colorrgb.x, Colorrgb.y), Colorrgb.z) + 1.0);
 

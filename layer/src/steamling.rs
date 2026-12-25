@@ -8,7 +8,7 @@
 //! back into the game's colors).
 
 use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Drawing, Gpu, Image, Old, Rect, Timer, Use, Views, SLOTS, TEXTURE};
-use crate::inputs::{Done, Inputs, Job, Params, Reason, Samplers, Steady, Targets};
+use crate::inputs::{room, Done, Inputs, Job, Params, Reason, Samplers, Steady, Targets};
 use crate::say;
 use crate::upscaler::Engine;
 use ash::vk;
@@ -98,23 +98,21 @@ impl Steamling {
         })
     }
 
-    /// Makes the images for these sizes, unless the ones there will do. Games with a dynamic
-    /// resolution change their render size all the time, so what's as large as the render only ever
-    /// grows, and the picture built up so far stays.
+    /// Makes the images for these sizes, unless the ones there will do.
     fn resize(&mut self, render: (u32, u32), output: (u32, u32)) -> Option<()> {
-        let size = |i: &Image| (i.w, i.h);
         let kept = self.kept.take();
-        let had = kept.as_ref().map(|k| size(&k.track[0])).unwrap_or_default();
-        let room = (had.0.max(render.0), had.1.max(render.1));
-        let picture_fits = kept.as_ref().is_some_and(|k| size(&k.picture[0]) == output);
-        if had == room && picture_fits {
+        let picture_fits = kept.as_ref().is_some_and(|k| k.picture[0].size() == output);
+        let had = kept.as_ref().map(|k| &k.track[0]);
+        let room = room(had.filter(|_| picture_fits), render);
+        let track_fits = had.is_some_and(|i| i.size() == room);
+        if track_fits && picture_fits {
             self.kept = kept;
             return Some(());
         }
         let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
         let two = |(w, h): (u32, u32)| Some([Image::new(&self.gpu, w, h, HDR, usage)?, Image::new(&self.gpu, w, h, HDR, usage)?]);
         let (track, picture) = kept.map(|k| (k.track, k.picture)).unzip();
-        let (track, old_track) = if had == room { (track, None) } else { (None, track) };
+        let (track, old_track) = if track_fits { (track, None) } else { (None, track) };
         let (picture, old_picture) = if picture_fits { (picture, None) } else { (None, picture) };
         self.old.keep(self.frames, Some([old_track, old_picture]));
         self.reset |= !picture_fits;
