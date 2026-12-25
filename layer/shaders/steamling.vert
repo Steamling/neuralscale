@@ -1,6 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-#include "ssr.glsl"
+#include "steamling.glsl"
 
 // One triangle that covers the whole picture. How bright the frame is doesn't change from pixel to
 // pixel, so it's worked out here.

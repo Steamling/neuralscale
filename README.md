@@ -36,13 +36,13 @@ This can't reach a game that has FSR built into its program instead of in a file
 |---|---|---|
 | FSR 3.1 | Follows AMD's FSR 3.1, without machine learning. Fast, and works everywhere | `fsr3` |
 | SGSR 2 | Qualcomm's own, made for Snapdragon | `sgsr2` |
-| Steamling SR | Our own, made for the Adreno GPUs in Snapdragon chips. Keeps thin lines and small details in one piece, and stays sharp when a game changes its resolution as it goes | `ssr` |
+| Steamling Upscaler | Our own, made for the Adreno GPUs in Snapdragon chips. Keeps thin lines and small details in one piece, and stays sharp when a game changes its resolution as it goes | `steamling` |
 | FSR 4.1 Lite | AMD's machine-learning upscaler, with a smaller network. Looks best, costs most | `fsr4_1_lite_gpu` |
 | FSR 4.1 Lite, NPU | FSR 4.1 Lite with its network on the NPU, so the GPU has more time for the game | `fsr4_1_lite_npu` |
 
-Steamling SR draws instead of computing, which lets Adreno keep its pictures compressed, and finishes
-in the game's own image instead of making a copy. Where a game's graphics driver can't do that, SGSR
-2 takes over.
+The Steamling Upscaler draws instead of computing, which lets Adreno keep its pictures compressed,
+and finishes in the game's own image instead of making a copy. Where a game's graphics driver can't
+do that, SGSR 2 takes over.
 
 FSR 4.1 Lite makes a 1080p picture, which is then scaled to the screen. If it can't handle a game,
 FSR 3.1 takes over. AMD's full network isn't here: it takes 41 ms a frame on the Retroid Pocket 6, too
@@ -57,7 +57,7 @@ slow for any game.
 
 | Folder | What it is | License |
 |---|---|---|
-| `layer/` | The Vulkan layer, in Rust, and the shaders of Steamling SR, FSR 3.1 and SGSR 2 | GPL-3.0-or-later. SGSR 2: BSD-3-Clause (Qualcomm) |
+| `layer/` | The Vulkan layer, in Rust, and the shaders of the Steamling Upscaler, FSR 3.1 and SGSR 2 | GPL-3.0-or-later. SGSR 2: BSD-3-Clause (Qualcomm) |
 | `bridges/` | The DLL that games load, in Rust. One file does DLSS, FSR 2, 3 and 4, and XeSS | GPL-3.0-or-later |
 | `proto/` | What the DLL and the layer say to each other | GPL-3.0-or-later |
 | `assets/` | The compiled shaders, and the FSR 4.1 Lite network | FSR: MIT (AMD). SGSR 2: BSD-3-Clause (Qualcomm) |
@@ -78,7 +78,7 @@ lists what else it can do, such as building for another kind of computer.
 After changing a shader, compile it into `assets/`:
 
 ```sh
-glslangValidator -V --target-env vulkan1.1 -o assets/ssr_build.spv layer/shaders/ssr_build.frag
+glslangValidator -V --target-env vulkan1.1 -o assets/steamling_build.spv layer/shaders/steamling_build.frag
 ```
 
 ## Settings
@@ -118,7 +118,7 @@ close each upscaler comes to a picture drawn at full size, for a street with bri
 leaves, moving shadows and somebody walking past:
 
 ```sh
-NEURALSCALE=ssr REPLAY_SCORE=1 replay stroll 16
+NEURALSCALE=steamling REPLAY_SCORE=1 replay stroll 16
 ```
 
 With `REPLAY_HURT=1`, or any other number, some frames come with sizes and values that make no sense.

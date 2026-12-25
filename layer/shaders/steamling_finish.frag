@@ -1,6 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-#include "ssr.glsl"
+#include "steamling.glsl"
 
 // Sharpens the picture and makes it what the game expects, right in the game's own image.
 layout(set = 0, binding = 1) uniform mediump sampler2D Picture;

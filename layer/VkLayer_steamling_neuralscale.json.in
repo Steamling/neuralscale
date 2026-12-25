@@ -6,6 +6,6 @@
         "library_path": "@LIBRARY@",
         "api_version": "1.3.0",
         "implementation_version": "1",
-        "description": "NeuralScale: runs a game's DLSS, FSR or XeSS request through FSR 4, FSR 3, SGSR 2 or Steamling SR"
+        "description": "NeuralScale: runs a game's DLSS, FSR or XeSS request through FSR 4, FSR 3, SGSR 2 or the Steamling Upscaler"
     }
 }

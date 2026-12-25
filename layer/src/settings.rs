@@ -11,7 +11,7 @@ pub enum Backend {
     Auto,
     Fsr3,
     Sgsr2,
-    Ssr,
+    Steamling,
     Lite,
     LiteNpu,
 }
@@ -24,7 +24,7 @@ const BACKENDS: [(Backend, &str, &str); 6] = [
     (Auto, "auto", "Auto"),
     (Fsr3, "fsr3", "FSR3.1-GPU"),
     (Sgsr2, "sgsr2", "SGSR2-Adreno"),
-    (Ssr, "ssr", "SteamlingSR"),
+    (Steamling, "steamling", "Steamling-Upscaler"),
     (Lite, "fsr4_1_lite_gpu", "FSR4.1-Lite-GPU"),
     (LiteNpu, "fsr4_1_lite_npu", "FSR4.1-Lite-NPU"),
 ];

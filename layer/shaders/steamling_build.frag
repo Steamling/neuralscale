@@ -1,6 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-#include "ssr.glsl"
+#include "steamling.glsl"
 
 // Builds up the large picture: what earlier frames saw, moved to where it is now, plus the few
 // pixels of this frame that are close by. Its fourth number is how much has been seen so far.

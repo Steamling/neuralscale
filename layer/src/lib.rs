@@ -17,7 +17,7 @@ mod rdr2;
 mod settings;
 mod sgsr2;
 mod spoof;
-mod ssr;
+mod steamling;
 mod status;
 mod upscaler;
 

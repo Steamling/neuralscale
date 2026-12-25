@@ -1,4 +1,4 @@
-//! Steamling SR, our own upscaler, made for Adreno. Like the others it builds each picture up from
+//! The Steamling Upscaler, our own, made for Adreno. Like the others it builds each picture up from
 //! what earlier frames saw. It gets by with less memory traffic, which is what a handheld is short
 //! of: it draws instead of computing, so its pictures stay compressed, keeps one full-size picture
 //! where SGSR 2 writes four, and finishes in the game's own image.
@@ -43,7 +43,7 @@ struct Finish {
     drawing: Drawing,
 }
 
-pub struct Ssr {
+pub struct Steamling {
     timer: Timer,
     kept: Option<Kept>,
     /// Where the finished picture goes if the game's own image can't be drawn into.
@@ -70,10 +70,10 @@ pub struct Ssr {
 }
 
 fn drawing(gpu: &Arc<Gpu>, assets: &Path, name: &str, format: vk::Format) -> Option<Drawing> {
-    Drawing::new(gpu, &assets.join("ssr.spv"), &assets.join(format!("ssr_{name}.spv")), TEXTURES as u32, size_of::<Frame>(), format)
+    Drawing::new(gpu, &assets.join("steamling.spv"), &assets.join(format!("steamling_{name}.spv")), TEXTURES as u32, size_of::<Frame>(), format)
 }
 
-impl Ssr {
+impl Steamling {
     fn set_up(gpu: &Arc<Gpu>, assets: &Path) -> Option<Self> {
         let (track, build, finish) = (drawing(gpu, assets, "track", HDR)?, drawing(gpu, assets, "build", HDR)?, drawing(gpu, assets, "finish", HDR)?);
         let layouts = [[track.set(), build.set(), finish.set()]; SLOTS].as_flattened().to_vec();
@@ -122,7 +122,7 @@ impl Ssr {
         self.old.keep(self.frames, Some([old_track, old_picture]));
         self.reset |= !picture_fits;
         self.kept = Some(Kept { track: track.or_else(|| two(room))?, picture: picture.or_else(|| two(output))? });
-        say!(INFO, "Steamling SR: {}x{} to {}x{}", render.0, render.1, output.0, output.1);
+        say!(INFO, "Steamling Upscaler: {}x{} to {}x{}", render.0, render.1, output.0, output.1);
         Some(())
     }
 
@@ -147,12 +147,12 @@ impl Ssr {
     }
 }
 
-impl Engine for Ssr {
+impl Engine for Steamling {
     fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason> {
         if !gpu.has.draw {
-            return Err("ssr_cannot_draw".into());
+            return Err("steamling_cannot_draw".into());
         }
-        Self::set_up(gpu, assets).ok_or("missing_ssr_shaders".into()).inspect(|_| say!(INFO, "Steamling SR is ready"))
+        Self::set_up(gpu, assets).ok_or("missing_steamling_shaders".into()).inspect(|_| say!(INFO, "Steamling Upscaler is ready"))
     }
 
     fn reset(&mut self) {
@@ -165,14 +165,14 @@ impl Engine for Ssr {
         let output = (job.out_w, job.out_h);
         self.old.tidy(self.frames);
         self.old_aside.tidy(self.frames);
-        self.resize(render, output).ok_or("ssr_alloc_failed")?;
-        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("ssr_view_failed")?.for_drawing();
+        self.resize(render, output).ok_or("steamling_alloc_failed")?;
+        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("steamling_view_failed")?.for_drawing();
         let target = job.output.known().filter(|_| job.output_drawable);
         let target = target.and_then(|o| Some((views.get(&self.gpu, o.image, o.format, vk::ImageAspectFlags::COLOR)?, self.finish_for(o.format)?)));
         if target.is_none() {
-            self.aside(output).ok_or("ssr_alloc_failed")?;
+            self.aside(output).ok_or("steamling_alloc_failed")?;
         }
-        let Some(kept) = &mut self.kept else { return Err("ssr_alloc_failed".into()) };
+        let Some(kept) = &mut self.kept else { return Err("steamling_alloc_failed".into()) };
         let cmd = Commands { gpu: &self.gpu, raw };
 
         let slot = self.frames as usize % SLOTS;
@@ -223,7 +223,7 @@ impl Engine for Ssr {
             cmd.change(image.raw(), Use::DRAW, Use::LOOK);
         }
 
-        let mut how = "ok_ssr";
+        let mut how = "ok_steamling";
         if let Some((view, which)) = target {
             let (to, given) = (job.output.image, &job.frame.output);
             let layout = given.layout_or(vk::ImageLayout::GENERAL);
@@ -236,7 +236,7 @@ impl Engine for Ssr {
             aside.ready = true;
             cmd.draw(&self.finish[0].drawing, finish, bytes(&frame), aside.view(), Rect::of(output.0, output.1));
             hand_over(&cmd, aside, Use::DRAW, job);
-            how = "ok_ssr_copied";
+            how = "ok_steamling_copied";
         }
         inputs.give_back(&cmd);
         self.timer.end(&cmd);

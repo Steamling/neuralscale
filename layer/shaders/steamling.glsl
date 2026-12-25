@@ -1,5 +1,6 @@
-// Steamling SR: what its shaders share. It draws with the part of the GPU that games draw with, so
-// Adreno can keep the pictures compressed, and works in half precision wherever that's enough.
+// What the shaders of the Steamling Upscaler share. It draws with the part of the GPU that games
+// draw with, so Adreno can keep the pictures compressed, and works in half precision wherever
+// that's enough.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
