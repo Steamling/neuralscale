@@ -1,7 +1,7 @@
 //! What a game hands over each frame, made ready for the shaders, and the numbers the upscalers
 //! work out from it.
 
-use crate::gpu::{self, Commands, Gpu, Image, Rect, Sampler, Use, Views};
+use crate::gpu::{self, Commands, Gpu, Image, Old, Rect, Sampler, Use, Views};
 use neuralscale_proto::{flag, Frame, ImageRef};
 use ash::vk;
 use std::borrow::Cow;
@@ -242,13 +242,87 @@ impl Samplers {
     }
 }
 
-/// Copies the finished picture into the game's image, wherever in it the game wants it, at the size
-/// it wants. `made` is how it got there.
-pub fn hand_over(cmd: &Commands, picture: &Image, made: Use, job: &Job) {
-    let to = job.output.image;
-    let layout = job.frame.output.layout_or(vk::ImageLayout::GENERAL);
-    cmd.change(picture.raw(), made, Use::COPY_FROM);
-    cmd.change(to, Use::game(layout), Use::COPY_TO);
-    cmd.copy(picture.raw(), Rect::of(picture.w, picture.h), to, Use::COPY_TO.layout, job.place());
-    cmd.change(to, Use::COPY_TO, Use::game(layout));
+/// Formats a compute shader can write a finished picture in.
+fn writable(format: vk::Format) -> bool {
+    use vk::Format as F;
+    matches!(
+        format,
+        F::R16G16B16A16_SFLOAT | F::B10G11R11_UFLOAT_PACK32 | F::R32G32B32A32_SFLOAT | F::R8G8B8A8_UNORM | F::B8G8R8A8_UNORM | F::A2B10G10R10_UNORM_PACK32 | F::A2R10G10B10_UNORM_PACK32
+    )
 }
+
+/// Where the finished picture goes.
+#[derive(Clone, Copy)]
+pub struct Target {
+    pub view: vk::ImageView,
+    /// Where in the image it starts, the way the shaders read it.
+    pub origin: u32,
+    /// It's the game's own image, not one of ours.
+    pub direct: bool,
+}
+
+/// Finds a place for the finished picture. The game's own image is best, because every copy goes
+/// through the memory twice. But not every game's image can be written by a shader or drawn into,
+/// and then there's one of ours, which is copied over after.
+pub struct Targets {
+    /// `Use::WRITE` or `Use::DRAW`.
+    how: Use,
+    ours: Option<Image>,
+    old: Old<Image>,
+}
+
+impl Targets {
+    pub const FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
+
+    /// For compute shaders.
+    pub fn written() -> Self { Self { how: Use::WRITE, ours: None, old: Old::default() } }
+    /// For drawings.
+    pub fn drawn() -> Self { Self { how: Use::DRAW, ours: None, old: Old::default() } }
+
+    /// `direct` is whether the shaders can work in the game's image as far as they're concerned,
+    /// `size` is how big ours has to be if not, and `frame` counts up.
+    pub fn pick(&mut self, gpu: &Arc<Gpu>, views: &mut Views, job: &Job, direct: bool, size: (u32, u32), frame: u64) -> Option<Target> {
+        self.old.tidy(frame);
+        let drawn = self.how.layout == Use::DRAW.layout;
+        let can = if drawn { job.output_drawable } else { job.output_writable && writable(job.output.format) };
+        // a picture can't be read and written at once
+        let can = can && direct && job.output.image != job.color.image;
+        let theirs = job.output.known().filter(|_| can).and_then(|o| views.get(gpu, o.image, o.format, vk::ImageAspectFlags::COLOR));
+        if let Some(view) = theirs {
+            self.old.keep(frame, self.ours.take());
+            return Some(Target { view, origin: job.frame.output.origin(), direct: true });
+        }
+        if !self.ours.as_ref().is_some_and(|o| (o.w, o.h) == size) {
+            self.old.keep(frame, self.ours.take());
+            let usage = if drawn { vk::ImageUsageFlags::COLOR_ATTACHMENT } else { vk::ImageUsageFlags::STORAGE };
+            self.ours = Some(Image::new(gpu, size.0, size.1, Self::FORMAT, usage | vk::ImageUsageFlags::TRANSFER_SRC)?);
+        }
+        Some(Target { view: self.ours.as_ref()?.view(), origin: 0, direct: false })
+    }
+
+    /// Gets it ready for the last pass.
+    pub fn open(&self, cmd: &Commands, job: &Job, target: &Target) {
+        match &self.ours {
+            Some(ours) if !target.direct => cmd.change(ours.raw(), Use::COPY_FROM.of(ours.ready), self.how),
+            _ => cmd.change(job.output.image, Use::game(layout(job)), self.how),
+        }
+    }
+
+    /// Gives the game its image back, with the picture in it.
+    pub fn close(&mut self, cmd: &Commands, job: &Job, target: &Target) {
+        let (to, layout) = (job.output.image, layout(job));
+        match &mut self.ours {
+            Some(ours) if !target.direct => {
+                ours.ready = true;
+                cmd.change(ours.raw(), self.how, Use::COPY_FROM);
+                cmd.change(to, Use::game(layout), Use::COPY_TO);
+                cmd.copy(ours.raw(), Rect::of(ours.w, ours.h), to, Use::COPY_TO.layout, job.place());
+                cmd.change(to, Use::COPY_TO, Use::game(layout));
+            }
+            _ => cmd.change(to, self.how, Use::game(layout)),
+        }
+    }
+}
+
+/// The layout the game's image is in, and has to be in again afterwards.
+fn layout(job: &Job) -> vk::ImageLayout { job.frame.output.layout_or(vk::ImageLayout::GENERAL) }

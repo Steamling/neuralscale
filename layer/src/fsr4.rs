@@ -6,7 +6,7 @@
 //! The network runs on the GPU in `fsr4_lite`, or on the NPU in `fsr4_npu`.
 
 use crate::gpu::{Commands, Gpu, Image, Rect, Timer, Use, Views};
-use crate::inputs::{hand_over, pre_exposure, Done, Inputs, Job, Reason, Steady};
+use crate::inputs::{pre_exposure, Done, Inputs, Job, Reason, Steady, Targets};
 use neuralscale_proto::flag;
 use crate::upscaler::Engine;
 use ash::vk;
@@ -68,7 +68,6 @@ pub struct Images {
     pub mip: Image,
     /// This frame's exposure and the last one's, one pixel each.
     pub exposure: Image,
-    pub out: Image,
 }
 
 impl Images {
@@ -84,12 +83,11 @@ impl Images {
             counter: image(1, 1, F::R32_UINT, none)?,
             mip: image(OUT_W.div_ceil(16), OUT_H.div_ceil(16), F::R32_SFLOAT, none)?,
             exposure: image(2, 1, F::R32_SFLOAT, U::TRANSFER_SRC)?,
-            out: image(OUT_W, OUT_H, F::R16G16B16A16_SFLOAT, U::TRANSFER_SRC)?,
         })
     }
 
     fn clear(&self, cmd: &Commands) {
-        for image in [&self.history, &self.moved, &self.recurrent, &self.counter, &self.mip, &self.exposure, &self.out] {
+        for image in [&self.history, &self.moved, &self.recurrent, &self.counter, &self.mip, &self.exposure] {
             cmd.change(image.raw(), Use::FRESH, Use::CLEAR);
             cmd.fill_image(image, Use::CLEAR, if std::ptr::eq(image, &self.exposure) { 1.0 } else { 0.0 });
         }
@@ -110,7 +108,7 @@ pub struct Shot {
     pub color: Color,
     pub depth: vk::ImageView,
     pub motion: vk::ImageView,
-    /// Where the finished picture goes: `Images::out`, or straight into the game's image.
+    /// Where the finished picture goes.
     pub out: vk::ImageView,
     pub render: (u32, u32),
     pub settings: Settings,
@@ -149,6 +147,7 @@ pub trait Network: Sized + Send + 'static {
 pub struct Fsr4<N> {
     timer: Timer,
     images: Images,
+    targets: Targets,
     steady: Steady,
     network: N,
     /// The images have been cleared and the network prepared.
@@ -161,15 +160,6 @@ pub struct Fsr4<N> {
     gpu: Arc<Gpu>,
 }
 
-/// Formats the shaders can write a finished picture in.
-fn writable(format: vk::Format) -> bool {
-    use vk::Format as F;
-    matches!(
-        format,
-        F::R16G16B16A16_SFLOAT | F::B10G11R11_UFLOAT_PACK32 | F::R32G32B32A32_SFLOAT | F::R8G8B8A8_UNORM | F::B8G8R8A8_UNORM | F::A2B10G10R10_UNORM_PACK32 | F::A2R10G10B10_UNORM_PACK32
-    )
-}
-
 impl<N: Network> Engine for Fsr4<N> {
     fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason> {
         let network = N::new(gpu, assets)?;
@@ -177,6 +167,7 @@ impl<N: Network> Engine for Fsr4<N> {
         Ok(Self {
             timer: Timer::new(gpu),
             images,
+            targets: Targets::written(),
             steady: Steady::default(),
             network,
             started: false,
@@ -207,10 +198,9 @@ impl<N: Network> Engine for Fsr4<N> {
         let Some((Inputs { color, depth: Some(depth), motion: Some(motion), .. }, inputs)) = inputs.as_ref().map(|i| (i, i)) else {
             return Err(format!("{}_view_fail", N::TAG).into());
         };
-        // Written straight into the game's image when it's the right size, which saves a copy.
-        let place = &job.frame.output;
-        let direct = (job.out_w, job.out_h) == (OUT_W, OUT_H) && job.output_writable && writable(job.output.format) && (place.x, place.y) == (0, 0);
-        let direct = if direct { views.get(&self.gpu, job.output.image, job.output.format, vk::ImageAspectFlags::COLOR) } else { None };
+        // they always make a picture of one size, too
+        let direct = (job.out_w, job.out_h) == (OUT_W, OUT_H) && job.frame.output.origin() == 0;
+        let target = self.targets.pick(&self.gpu, views, job, direct, (OUT_W, OUT_H), self.frames).ok_or_else(|| format!("{}_img_alloc", N::TAG))?;
 
         let gpu = self.gpu.clone();
         let cmd = Commands { gpu: &gpu, raw };
@@ -222,22 +212,14 @@ impl<N: Network> Engine for Fsr4<N> {
         }
         let reset = std::mem::take(&mut self.reset) | !std::mem::replace(&mut self.started, true) | job.flag(flag::RESET);
         inputs.take(&cmd);
-        let layout = place.layout_or(vk::ImageLayout::GENERAL);
-        if direct.is_some() {
-            cmd.change(job.output.image, Use::game(layout), Use::WRITE);
-        }
+        self.targets.open(&cmd, job, &target);
         let measure = self.expose(&cmd, job, reset);
 
-        let shot = self.shot(job, (Color { view: *color, image: job.color.image, format: job.color.format }, *depth, *motion, direct.unwrap_or(self.images.out.view())), render, reset, measure);
+        let shot = self.shot(job, (Color { view: *color, image: job.color.image, format: job.color.format }, *depth, *motion, target.view), render, reset, measure);
         cmd.wait(Use::game_wrote(vk::ImageLayout::GENERAL), Use::SHADER);
         let how = self.network.run(&cmd, &mut self.timer, &self.images, &shot);
 
-        if direct.is_some() {
-            cmd.change(job.output.image, Use::WRITE, Use::game(layout));
-        } else {
-            hand_over(&cmd, &self.images.out, Use::WRITE, job);
-            cmd.change(self.images.out.raw(), Use::COPY_FROM, Use::WRITE);
-        }
+        self.targets.close(&cmd, job, &target);
         inputs.give_back(&cmd);
         self.timer.end(&cmd);
         self.frames += 1;

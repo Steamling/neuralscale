@@ -1,9 +1,10 @@
 //! Snapdragon Game Super Resolution 2, Qualcomm's temporal upscaler, in three compute passes:
 //! convert (dilate the motion vectors, pack the color), activate (find what can't be trusted
-//! from the history) and upscale. FSR's RCAS follows if the user wants it sharper.
+//! from the history) and upscale. FSR's RCAS follows if the user wants it sharper. Whichever comes
+//! last writes the game's image.
 
 use crate::gpu::{bind, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Image, Old, Pass, Timer, Use, Views, SLOTS, STORAGE, TEXTURE, UNIFORM};
-use crate::inputs::{hand_over, Done, Inputs, Job, Params, Reason, Samplers, Steady};
+use crate::inputs::{Done, Inputs, Job, Params, Reason, Samplers, Steady, Targets};
 use crate::upscaler::Engine;
 use crate::say;
 use neuralscale_proto::flag;
@@ -31,10 +32,15 @@ struct Settings {
     motion_origin: u32,
     reactive_origin: u32,
     sharpness: f32,
-    pad: [f32; 2],
+    output_origin: u32,
+    pad: u32,
 }
 
 const _: () = assert!(size_of::<Settings>() == 96);
+
+/// In `Settings::flags`, next to those of `Params`: nothing follows the third pass, so it's the one
+/// that writes the game's image.
+const LAST_PASS: u32 = 1 << 6;
 
 /// The images that go with one render size.
 struct Small {
@@ -44,31 +50,22 @@ struct Small {
     luma: [Image; 2],
 }
 
-/// The images that go with one output size.
-struct Large {
-    history: [Image; 2],
-    scene: Image,
-    sharp: Image,
-}
-
-struct Sharpen {
-    pass: Pass,
-    sets: [vk::DescriptorSet; SLOTS],
-}
 
 pub struct Sgsr2 {
     timer: Timer,
     small: Option<Small>,
-    large: Option<Large>,
+    /// The pictures built up so far, which go with one output size.
+    history: Option<[Image; 2]>,
+    targets: Targets,
     empty: Image,
     settings: [Buffer; SLOTS],
     _pool: DescriptorPool,
-    /// For each slot, those of the three passes.
-    sets: [[vk::DescriptorSet; 3]; SLOTS],
+    /// For each slot, those of the four passes.
+    sets: [[vk::DescriptorSet; 4]; SLOTS],
     convert: Pass,
     activate: Pass,
     upscale: Pass,
-    sharpen: Option<Sharpen>,
+    sharpen: Pass,
     samplers: Samplers,
     steady: Steady,
     reset: bool,
@@ -76,38 +73,38 @@ pub struct Sgsr2 {
     /// The slots whose sets still name the images from before the size changed. Only a slot's own
     /// turn is a safe time to change that.
     stale: [bool; SLOTS],
-    old: Old<(Option<Small>, Option<Large>)>,
+    old: Old<(Option<Small>, Option<[Image; 2]>)>,
     gpu: Arc<Gpu>,
 }
 
 impl Sgsr2 {
     fn build(gpu: &Arc<Gpu>, assets: &Path) -> Option<Self> {
         let samplers = Samplers::new(gpu)?;
-        let pass = |file: &str, bindings: &[_], push| Pass::new(gpu, &assets.join(file), bindings, push);
-        let convert = pass("sgsr2_convert.spv", &[UNIFORM, TEXTURE, TEXTURE, TEXTURE, TEXTURE, TEXTURE, STORAGE, STORAGE], 0)?;
-        let activate = pass("sgsr2_activate.spv", &[UNIFORM, TEXTURE, TEXTURE, TEXTURE, STORAGE, STORAGE], 0)?;
-        let upscale = pass("sgsr2_upscale.spv", &[UNIFORM, TEXTURE, TEXTURE, TEXTURE, STORAGE, STORAGE, TEXTURE], 0)?;
-        let rcas = pass("fsr3_rcas.spv", &[TEXTURE, STORAGE, TEXTURE], size_of::<Params>());
+        let pass = |file: &str, bindings: &[_]| Pass::new(gpu, &assets.join(file), bindings, 0);
+        let convert = pass("sgsr2_convert.spv", &[UNIFORM, TEXTURE, TEXTURE, TEXTURE, TEXTURE, TEXTURE, STORAGE, STORAGE])?;
+        let activate = pass("sgsr2_activate.spv", &[UNIFORM, TEXTURE, TEXTURE, TEXTURE, STORAGE, STORAGE])?;
+        let upscale = pass("sgsr2_upscale.spv", &[UNIFORM, TEXTURE, TEXTURE, TEXTURE, STORAGE, STORAGE, TEXTURE])?;
+        let sharpen = pass("sgsr2_finish.spv", &[UNIFORM, TEXTURE, STORAGE, TEXTURE])?;
 
-        let mut layouts = [[convert.set(), activate.set(), upscale.set()]; SLOTS].as_flattened().to_vec();
-        layouts.extend(rcas.iter().flat_map(|r| [r.set(); SLOTS]));
+        let layouts = [[convert.set(), activate.set(), upscale.set(), sharpen.set()]; SLOTS];
         let each = |n: usize| (n * SLOTS) as u32;
-        let (pool, sets) = descriptor_sets(gpu, each(4), &[(UNIFORM, each(3)), (TEXTURE, each(14)), (STORAGE, each(7))], &layouts)?;
+        let (pool, sets) = descriptor_sets(gpu, each(4), &[(UNIFORM, each(4)), (TEXTURE, each(14)), (STORAGE, each(7))], layouts.as_flattened())?;
         let settings = |_| Buffer::shared(gpu, size_of::<Settings>() as u64, vk::BufferUsageFlags::UNIFORM_BUFFER);
         let settings = (0..SLOTS).map(settings).collect::<Option<Vec<_>>>()?.try_into().ok()?;
         let empty = Image::new(gpu, 1, 1, vk::Format::R16G16_SFLOAT, vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST)?;
         Some(Self {
             timer: Timer::new(gpu),
             small: None,
-            large: None,
+            history: None,
+            targets: Targets::written(),
             empty,
             settings,
             _pool: pool,
-            sets: std::array::from_fn(|slot| std::array::from_fn(|pass| sets[slot * 3 + pass])),
+            sets: std::array::from_fn(|slot| std::array::from_fn(|pass| sets[slot * 4 + pass])),
             convert,
             activate,
             upscale,
-            sharpen: rcas.map(|pass| Sharpen { pass, sets: std::array::from_fn(|slot| sets[3 * SLOTS + slot]) }),
+            sharpen,
             samplers,
             steady: Steady::default(),
             reset: true,
@@ -121,13 +118,13 @@ impl Sgsr2 {
     /// Makes the images for these sizes, unless they're there already.
     fn resize(&mut self, render: (u32, u32), output: (u32, u32)) -> Option<()> {
         let small_fits = self.small.as_ref().is_some_and(|s| (s.packed.w, s.packed.h) == render);
-        let large_fits = self.large.as_ref().is_some_and(|l| (l.scene.w, l.scene.h) == output);
-        if small_fits && large_fits {
+        let history_fits = self.history.as_ref().is_some_and(|h| (h[0].w, h[0].h) == output);
+        if small_fits && history_fits {
             return Some(());
         }
         let small = if small_fits { None } else { self.small.take() };
-        let large = if large_fits { None } else { self.large.take() };
-        self.old.keep(self.frames, Some((small, large)));
+        let history = if history_fits { None } else { self.history.take() };
+        self.old.keep(self.frames, Some((small, history)));
         self.stale = [true; SLOTS];
         let gpu = &self.gpu;
         let (packed, hdr) = (vk::Format::R32_UINT, vk::Format::R16G16B16A16_SFLOAT);
@@ -137,9 +134,9 @@ impl Sgsr2 {
             let make = |format| Image::new(gpu, render.0, render.1, format, kept);
             self.small = Some(Small { packed: make(packed)?, motion: make(hdr)?, trust: make(hdr)?, luma: [make(packed)?, make(packed)?] });
         }
-        if !large_fits {
-            let make = |usage| Image::new(gpu, output.0, output.1, hdr, usage);
-            self.large = Some(Large { history: [make(kept)?, make(kept)?], scene: make(kept | U::TRANSFER_SRC)?, sharp: make(U::STORAGE | U::TRANSFER_SRC)? });
+        if !history_fits {
+            let make = || Image::new(gpu, output.0, output.1, hdr, kept);
+            self.history = Some([make()?, make()?]);
         }
         self.reset = true;
 
@@ -149,11 +146,11 @@ impl Sgsr2 {
 
     /// Has a slot's sets name our own images.
     fn bind_ours(&self, slot: usize) -> Option<()> {
-        let (small, large) = (self.small.as_ref()?, self.large.as_ref()?);
+        let (small, history) = (self.small.as_ref()?, self.history.as_ref()?);
         let exact = |i: &Image| Bind::Texture(self.samplers.exact.raw, i.view());
         let smooth = |i: &Image| Bind::Texture(self.samplers.smooth.raw, i.view());
         let storage = |i: &Image| Bind::Storage(i.view());
-        let ([convert, activate, upscale], now) = (self.sets[slot], slot % 2);
+        let ([convert, activate, upscale, sharpen], now) = (self.sets[slot], slot % 2);
         let before = now ^ 1;
         let settings = || Bind::Uniform(self.settings[slot].part(0, size_of::<Settings>() as u64));
         bind(&self.gpu, &[(convert, 0, settings()), (convert, 6, storage(&small.packed)), (convert, 7, storage(&small.motion))]);
@@ -167,15 +164,12 @@ impl Sgsr2 {
         ]);
         bind(&self.gpu, &[
             (upscale, 0, settings()),
-            (upscale, 1, smooth(&large.history[before])),
+            (upscale, 1, smooth(&history[before])),
             (upscale, 2, smooth(&small.trust)),
             (upscale, 3, exact(&small.packed)),
-            (upscale, 4, storage(&large.history[now])),
-            (upscale, 5, storage(&large.scene)),
+            (upscale, 4, storage(&history[now])),
         ]);
-        if let Some(s) = &self.sharpen {
-            bind(&self.gpu, &[(s.sets[slot], 0, exact(&large.scene)), (s.sets[slot], 1, storage(&large.sharp))]);
-        }
+        bind(&self.gpu, &[(sharpen, 0, settings()), (sharpen, 1, exact(&history[now]))]);
         Some(())
     }
 }
@@ -194,38 +188,41 @@ impl Engine for Sgsr2 {
         let render = job.render;
         self.resize(render, (job.out_w, job.out_h)).ok_or("sgsr2_alloc_failed")?;
         let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("sgsr2_view_failed")?;
+        let target = self.targets.pick(&self.gpu, views, job, true, (job.out_w, job.out_h), self.frames).ok_or("sgsr2_alloc_failed")?;
         let slot = self.frames as usize % SLOTS;
         self.old.tidy(self.frames);
         if std::mem::take(&mut self.stale[slot]) {
             self.bind_ours(slot);
         }
-        let (Some(small), Some(large)) = (&mut self.small, &mut self.large) else { return Err("sgsr2_alloc_failed".into()) };
+        let (Some(small), Some(history)) = (&mut self.small, &mut self.history) else { return Err("sgsr2_alloc_failed".into()) };
         let cmd = Commands { gpu: &self.gpu, raw };
 
         let now = slot % 2;
         let before = now ^ 1;
         cmd.clear_if_fresh(&mut self.empty, Use::READ);
-        let reset = std::mem::take(&mut self.reset) || !large.history[before].ready || !small.luma[before].ready || job.flag(flag::RESET);
+        let reset = std::mem::take(&mut self.reset) || !history[before].ready || !small.luma[before].ready || job.flag(flag::RESET);
         cmd.clear_if_fresh(&mut small.luma[before], Use::READ);
-        cmd.clear_if_fresh(&mut large.history[before], Use::READ);
+        cmd.clear_if_fresh(&mut history[before], Use::READ);
 
-        let [convert, activate, upscale] = self.sets[slot];
+        let [convert, activate, upscale, sharpen] = self.sets[slot];
         let empty = self.empty.view();
         let game = |view| Bind::Texture(self.samplers.exact.raw, view);
         let maybe = |view: Option<_>| game(view.unwrap_or(empty));
-        let mut writes = vec![
+        bind(&self.gpu, &[
             (convert, 1, game(inputs.color)),
             (convert, 2, maybe(inputs.depth)),
             (convert, 3, maybe(inputs.motion)),
             (convert, 4, maybe(inputs.reactive)),
             (convert, 5, maybe(inputs.exposure)),
+            (upscale, 5, Bind::Storage(target.view)),
             (upscale, 6, maybe(inputs.exposure)),
-        ];
-        writes.extend(self.sharpen.iter().map(|s| (s.sets[slot], 2, maybe(inputs.exposure))));
-        bind(&self.gpu, &writes);
+            (sharpen, 2, Bind::Storage(target.view)),
+            (sharpen, 3, maybe(inputs.exposure)),
+        ]);
         inputs.take(&cmd);
 
         let sharpness = if job.sharpness.is_finite() { job.sharpness.clamp(0.0, 1.0) } else { 0.0 };
+        let sharper = sharpness >= 0.01;
         let p = Params::new(&mut self.steady, job, &inputs, render, reset, sharpness);
         let fov = job.frame.camera_fov_y;
         let fov = if fov.is_finite() && fov > 0.05 && fov < 3.0 { fov } else { 60.0 * std::f32::consts::PI / 180.0 };
@@ -240,13 +237,14 @@ impl Engine for Sgsr2 {
             jitter_cancel: p.jitter_cancel,
             exposure: p.exposure,
             half_width: (fov * 0.5).tan() * (render.0 as f32 / render.1 as f32),
-            flags: p.flags,
+            flags: p.flags | if sharper { 0 } else { LAST_PASS },
             color_origin: p.color_origin,
             depth_origin: p.depth_origin,
             motion_origin: p.motion_origin,
             reactive_origin: p.reactive_origin,
             sharpness,
-            pad: [0.0; 2],
+            output_origin: target.origin,
+            pad: 0,
         };
         self.settings[slot].write(0, bytes(&settings));
         self.timer.begin(&cmd);
@@ -267,26 +265,16 @@ impl Engine for Sgsr2 {
 
         cmd.change(small.trust.raw(), Use::WRITE, Use::READ);
         cmd.change(small.luma[now].raw(), Use::WRITE, Use::READ);
-        cmd.write_next(&large.history[now], Use::READ);
-        cmd.write_next(&large.scene, Use::copied_or_read());
+        cmd.write_next(&history[now], Use::READ);
+        self.targets.open(&cmd, job, &target);
         cmd.run(&self.upscale, upscale, &[], job.out_w, job.out_h);
-        large.history[now].ready = true;
-        large.scene.ready = true;
-        cmd.change(large.history[now].raw(), Use::WRITE, Use::READ);
-
-        let mut how = "ok_sgsr2_3pass";
-        let mut picture = &large.scene;
-        if let Some(s) = self.sharpen.as_ref().filter(|_| sharpness >= 0.01) {
-            cmd.change(large.scene.raw(), Use::WRITE, Use::READ);
-            cmd.write_next(&large.sharp, Use::COPY_FROM);
-            cmd.run(&s.pass, s.sets[slot], bytes(&p), job.out_w, job.out_h);
-            large.sharp.ready = true;
-            // the next frame expects to find it the way a copy leaves it
-            cmd.change(large.scene.raw(), Use::READ, Use::COPY_FROM);
-            picture = &large.sharp;
-            how = "ok_sgsr2_rcas";
+        history[now].ready = true;
+        cmd.change(history[now].raw(), Use::WRITE, Use::READ);
+        if sharper {
+            cmd.run(&self.sharpen, sharpen, &[], job.out_w, job.out_h);
         }
-        hand_over(&cmd, picture, Use::WRITE, job);
+        self.targets.close(&cmd, job, &target);
+        let how = if sharper { "ok_sgsr2_rcas" } else { "ok_sgsr2_3pass" };
         inputs.give_back(&cmd);
         self.timer.end(&cmd);
         self.frames += 1;

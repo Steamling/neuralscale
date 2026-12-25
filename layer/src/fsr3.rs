@@ -1,8 +1,8 @@
 //! FSR 3.1's temporal upscaler, in three compute passes: prepare (dilate the motion vectors),
-//! accumulate (blend with the history at the output size) and RCAS (sharpen).
+//! accumulate (blend with the history at the output size) and RCAS (sharpen, into the game's image).
 
 use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Old, Pass, Timer, Use, Views, SLOTS, STORAGE, TEXTURE};
-use crate::inputs::{hand_over, Done, Inputs, Job, Params, Reason, Samplers, Steady};
+use crate::inputs::{Done, Inputs, Job, Params, Reason, Samplers, Steady, Targets};
 use crate::upscaler::Engine;
 use crate::say;
 use neuralscale_proto::flag;
@@ -16,16 +16,13 @@ struct Small {
     locks: Image,
 }
 
-/// The images that go with one output size.
-struct Large {
-    history: [Image; 2],
-    out: Image,
-}
 
 pub struct Fsr3 {
     timer: Timer,
     small: Option<Small>,
-    large: Option<Large>,
+    /// The pictures built up so far, which go with one output size.
+    history: Option<[Image; 2]>,
+    targets: Targets,
     empty: Image,
     _pool: DescriptorPool,
     /// For each slot, those of the three passes.
@@ -40,7 +37,7 @@ pub struct Fsr3 {
     /// The slots whose sets still name the images from before the size changed. Only a slot's own
     /// turn is a safe time to change that.
     stale: [bool; SLOTS],
-    old: Old<(Option<Small>, Option<Large>)>,
+    old: Old<(Option<Small>, Option<[Image; 2]>)>,
     gpu: Arc<Gpu>,
 }
 
@@ -58,7 +55,8 @@ impl Fsr3 {
         Some(Self {
             timer: Timer::new(gpu),
             small: None,
-            large: None,
+            history: None,
+            targets: Targets::written(),
             empty,
             _pool: pool,
             sets: std::array::from_fn(|slot| std::array::from_fn(|pass| sets[slot * 3 + pass])),
@@ -78,13 +76,13 @@ impl Fsr3 {
     /// Makes the images for these sizes, unless they're there already.
     fn resize(&mut self, render: (u32, u32), output: (u32, u32)) -> Option<()> {
         let small_fits = self.small.as_ref().is_some_and(|s| (s.motion.w, s.motion.h) == render);
-        let large_fits = self.large.as_ref().is_some_and(|l| (l.out.w, l.out.h) == output);
-        if small_fits && large_fits {
+        let history_fits = self.history.as_ref().is_some_and(|h| (h[0].w, h[0].h) == output);
+        if small_fits && history_fits {
             return Some(());
         }
         let small = if small_fits { None } else { self.small.take() };
-        let large = if large_fits { None } else { self.large.take() };
-        self.old.keep(self.frames, Some((small, large)));
+        let history = if history_fits { None } else { self.history.take() };
+        self.old.keep(self.frames, Some((small, history)));
         self.stale = [true; SLOTS];
         let gpu = &self.gpu;
         let hdr = vk::Format::R16G16B16A16_SFLOAT;
@@ -93,9 +91,9 @@ impl Fsr3 {
             let make = |format| Image::new(gpu, render.0, render.1, format, kept);
             self.small = Some(Small { motion: make(vk::Format::R16G16_SFLOAT)?, locks: make(hdr)? });
         }
-        if !large_fits {
-            let make = |usage| Image::new(gpu, output.0, output.1, hdr, usage);
-            self.large = Some(Large { history: [make(kept)?, make(kept)?], out: make(vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_SRC)? });
+        if !history_fits {
+            let make = || Image::new(gpu, output.0, output.1, hdr, kept);
+            self.history = Some([make()?, make()?]);
             // The history is at the output size, so it survives a game changing its render size.
             self.reset = true;
         }
@@ -105,7 +103,7 @@ impl Fsr3 {
 
     /// Has a slot's sets name our own images.
     fn bind_ours(&self, slot: usize) -> Option<()> {
-        let (small, large) = (self.small.as_ref()?, self.large.as_ref()?);
+        let (small, history) = (self.small.as_ref()?, self.history.as_ref()?);
         let ([prepare, accumulate, rcas], now) = (self.sets[slot], slot % 2);
         let (exact, smooth) = (self.samplers.exact.raw, self.samplers.smooth.raw);
         bind(&self.gpu, &[
@@ -113,10 +111,9 @@ impl Fsr3 {
             (prepare, 4, Bind::Storage(small.locks.view())),
             (accumulate, 1, Bind::Texture(exact, small.motion.view())),
             (accumulate, 2, Bind::Texture(exact, small.locks.view())),
-            (accumulate, 3, Bind::Texture(smooth, large.history[now ^ 1].view())),
-            (accumulate, 4, Bind::Storage(large.history[now].view())),
-            (rcas, 0, Bind::Texture(exact, large.history[now].view())),
-            (rcas, 1, Bind::Storage(large.out.view())),
+            (accumulate, 3, Bind::Texture(smooth, history[now ^ 1].view())),
+            (accumulate, 4, Bind::Storage(history[now].view())),
+            (rcas, 0, Bind::Texture(exact, history[now].view())),
         ]);
         Some(())
     }
@@ -136,19 +133,20 @@ impl Engine for Fsr3 {
         let render = job.render;
         self.resize(render, (job.out_w, job.out_h)).ok_or("fsr3_alloc_failed")?;
         let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("fsr3_view_failed")?;
+        let target = self.targets.pick(&self.gpu, views, job, true, (job.out_w, job.out_h), self.frames).ok_or("fsr3_alloc_failed")?;
         let slot = self.frames as usize % SLOTS;
         self.old.tidy(self.frames);
         if std::mem::take(&mut self.stale[slot]) {
             self.bind_ours(slot);
         }
-        let (Some(small), Some(large)) = (&mut self.small, &mut self.large) else { return Err("fsr3_alloc_failed".into()) };
+        let (Some(small), Some(history)) = (&mut self.small, &mut self.history) else { return Err("fsr3_alloc_failed".into()) };
         let cmd = Commands { gpu: &self.gpu, raw };
 
         let now = slot % 2;
         let before = now ^ 1;
         cmd.clear_if_fresh(&mut self.empty, Use::READ);
-        let reset = std::mem::take(&mut self.reset) || !large.history[before].ready || job.flag(flag::RESET);
-        cmd.clear_if_fresh(&mut large.history[before], Use::READ);
+        let reset = std::mem::take(&mut self.reset) || !history[before].ready || job.flag(flag::RESET);
+        cmd.clear_if_fresh(&mut history[before], Use::READ);
 
         let [prepare, accumulate, rcas] = self.sets[slot];
         let empty = self.empty.view();
@@ -162,6 +160,7 @@ impl Engine for Fsr3 {
             (prepare, 6, maybe(inputs.exposure)),
             (accumulate, 0, game(inputs.color)),
             (accumulate, 5, maybe(inputs.exposure)),
+            (rcas, 1, Bind::Storage(target.view)),
             (rcas, 2, maybe(inputs.exposure)),
         ]);
         inputs.take(&cmd);
@@ -173,7 +172,7 @@ impl Engine for Fsr3 {
         } else {
             0.55
         };
-        let params = Params::new(&mut self.steady, job, &inputs, render, reset, sharpness);
+        let params = Params { output_origin: target.origin, ..Params::new(&mut self.steady, job, &inputs, render, reset, sharpness) };
         let push = bytes(&params);
         self.timer.begin(&cmd);
 
@@ -185,16 +184,14 @@ impl Engine for Fsr3 {
 
         cmd.change(small.motion.raw(), Use::WRITE, Use::READ);
         cmd.change(small.locks.raw(), Use::WRITE, Use::READ);
-        cmd.write_next(&large.history[now], Use::READ);
+        cmd.write_next(&history[now], Use::READ);
         cmd.run(&self.accumulate, accumulate, push, job.out_w, job.out_h);
-        large.history[now].ready = true;
+        history[now].ready = true;
 
-        cmd.change(large.history[now].raw(), Use::WRITE, Use::READ);
-        cmd.write_next(&large.out, Use::COPY_FROM);
+        cmd.change(history[now].raw(), Use::WRITE, Use::READ);
+        self.targets.open(&cmd, job, &target);
         cmd.run(&self.rcas, rcas, push, job.out_w, job.out_h);
-        large.out.ready = true;
-
-        hand_over(&cmd, &large.out, Use::WRITE, job);
+        self.targets.close(&cmd, job, &target);
         inputs.give_back(&cmd);
         self.timer.end(&cmd);
         self.frames += 1;

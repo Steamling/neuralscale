@@ -239,10 +239,11 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
     let mut color = gpu.image(s.color, s.render, vk::ImageUsageFlags::COLOR_ATTACHMENT)?;
     let mut depth = gpu.image(s.depth, s.render, depth_usage)?;
     let mut motion = gpu.image(s.motion, motion_size, none)?;
-    // some games let their output be drawn into, some don't
-    let drawable = std::env::var("REPLAY_DRAWABLE").map_or(s.output_drawable(), |v| v == "1");
-    let drawable = if drawable { vk::ImageUsageFlags::COLOR_ATTACHMENT } else { none };
-    let mut output = gpu.image(s.color, s.output, vk::ImageUsageFlags::STORAGE | drawable)?;
+    // some games let their output be drawn into or written by shaders, some don't
+    let allowed = |name: &str, usually: bool, usage| if std::env::var(name).map_or(usually, |v| v == "1") { usage } else { none };
+    let drawable = allowed("REPLAY_DRAWABLE", s.output_drawable(), vk::ImageUsageFlags::COLOR_ATTACHMENT);
+    let writable = allowed("REPLAY_WRITABLE", true, vk::ImageUsageFlags::STORAGE);
+    let mut output = gpu.image(s.color, s.output, writable | drawable)?;
     let mut mask = gpu.image(vk::Format::R8_UNORM, s.render, none)?;
     let mut exposure = gpu.image(vk::Format::R32_SFLOAT, [1, 1], none)?;
 

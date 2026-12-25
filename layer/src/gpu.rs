@@ -533,13 +533,8 @@ impl Use {
     /// The same use, whatever layout an image is in.
     pub const fn in_layout(self, layout: vk::ImageLayout) -> Self { Self { layout, ..self } }
 
-    /// Read by a shader or copied, whichever came last.
-    pub fn copied_or_read() -> Self {
-        Self::new(vk::ImageLayout::TRANSFER_SRC_OPTIMAL, Self::COPY_FROM.stage | Self::READ.stage, Self::COPY_FROM.access | Self::READ.access)
-    }
-
     /// The same, unless the image has nothing in it yet.
-    fn of(self, ready: bool) -> Self { if ready { self } else { Self { layout: vk::ImageLayout::UNDEFINED, ..self } } }
+    pub fn of(self, ready: bool) -> Self { if ready { self } else { Self { layout: vk::ImageLayout::UNDEFINED, ..self } } }
 }
 
 /// The game's command buffer, and shorthands for what the upscalers record into it.

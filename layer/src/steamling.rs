@@ -8,7 +8,7 @@
 //! back into the game's colors).
 
 use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Drawing, Gpu, Image, Old, Rect, Timer, Use, Views, SLOTS, TEXTURE};
-use crate::inputs::{hand_over, Done, Inputs, Job, Params, Reason, Samplers, Steady};
+use crate::inputs::{Done, Inputs, Job, Params, Reason, Samplers, Steady, Targets};
 use crate::say;
 use crate::upscaler::Engine;
 use ash::vk;
@@ -46,8 +46,7 @@ struct Finish {
 pub struct Steamling {
     timer: Timer,
     kept: Option<Kept>,
-    /// Where the finished picture goes if the game's own image can't be drawn into.
-    aside: Option<Image>,
+    targets: Targets,
     empty: Image,
     _pool: DescriptorPool,
     /// For each slot, those of the three drawings.
@@ -64,7 +63,6 @@ pub struct Steamling {
     last_render: [u32; 2],
     /// Images of other sizes that the GPU may still be using.
     old: Old<[Option<Pair>; 2]>,
-    old_aside: Old<Image>,
     assets: PathBuf,
     gpu: Arc<Gpu>,
 }
@@ -75,27 +73,26 @@ fn drawing(gpu: &Arc<Gpu>, assets: &Path, name: &str, format: vk::Format) -> Opt
 
 impl Steamling {
     fn set_up(gpu: &Arc<Gpu>, assets: &Path) -> Option<Self> {
-        let (track, build, finish) = (drawing(gpu, assets, "track", HDR)?, drawing(gpu, assets, "build", HDR)?, drawing(gpu, assets, "finish", HDR)?);
+        let (track, build, finish) = (drawing(gpu, assets, "track", HDR)?, drawing(gpu, assets, "build", HDR)?, drawing(gpu, assets, "finish", Targets::FORMAT)?);
         let layouts = [[track.set(), build.set(), finish.set()]; SLOTS].as_flattened().to_vec();
         let sets = layouts.len() as u32;
         let (pool, sets) = descriptor_sets(gpu, sets, &[(TEXTURE, sets * TEXTURES as u32)], &layouts)?;
         Some(Self {
             timer: Timer::new(gpu),
             kept: None,
-            aside: None,
+            targets: Targets::drawn(),
             empty: Image::new(gpu, 1, 1, HDR, vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST)?,
             _pool: pool,
             sets: std::array::from_fn(|slot| std::array::from_fn(|n| sets[slot * 3 + n])),
             track,
             build,
-            finish: vec![Finish { format: HDR, drawing: finish }],
+            finish: vec![Finish { format: Targets::FORMAT, drawing: finish }],
             samplers: Samplers::new(gpu)?,
             steady: Steady::default(),
             reset: true,
             frames: 0,
             last_render: [1; 2],
             old: Old::default(),
-            old_aside: Old::default(),
             assets: assets.into(),
             gpu: gpu.clone(),
         })
@@ -135,16 +132,6 @@ impl Steamling {
         self.finish.push(Finish { format, drawing });
         Some(self.finish.len() - 1)
     }
-
-    /// Somewhere to finish the picture that isn't the game's image.
-    fn aside(&mut self, output: (u32, u32)) -> Option<()> {
-        if self.aside.as_ref().is_some_and(|a| (a.w, a.h) == output) {
-            return Some(());
-        }
-        self.old_aside.keep(self.frames, self.aside.take());
-        self.aside = Some(Image::new(&self.gpu, output.0, output.1, HDR, vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC)?);
-        Some(())
-    }
 }
 
 impl Engine for Steamling {
@@ -164,14 +151,10 @@ impl Engine for Steamling {
         let render = job.render;
         let output = (job.out_w, job.out_h);
         self.old.tidy(self.frames);
-        self.old_aside.tidy(self.frames);
         self.resize(render, output).ok_or("steamling_alloc_failed")?;
         let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("steamling_view_failed")?.for_drawing();
-        let target = job.output.known().filter(|_| job.output_drawable);
-        let target = target.and_then(|o| Some((views.get(&self.gpu, o.image, o.format, vk::ImageAspectFlags::COLOR)?, self.finish_for(o.format)?)));
-        if target.is_none() {
-            self.aside(output).ok_or("steamling_alloc_failed")?;
-        }
+        let theirs = job.output.known().filter(|_| job.output_drawable).and_then(|o| self.finish_for(o.format));
+        let target = self.targets.pick(&self.gpu, views, job, theirs.is_some(), output, self.frames).ok_or("steamling_alloc_failed")?;
         let Some(kept) = &mut self.kept else { return Err("steamling_alloc_failed".into()) };
         let cmd = Commands { gpu: &self.gpu, raw };
 
@@ -211,7 +194,8 @@ impl Engine for Steamling {
         inputs.take(&cmd);
 
         let sharpness = if job.sharpness.is_finite() { job.sharpness.clamp(0.0, 1.0) } else { 0.0 };
-        let mut frame = Frame { params: Params::new(&mut self.steady, job, &inputs, render, reset, sharpness), last_render: self.last_render };
+        let params = Params { output_origin: target.origin, ..Params::new(&mut self.steady, job, &inputs, render, reset, sharpness) };
+        let frame = Frame { params, last_render: self.last_render };
         self.last_render = [render.0, render.1];
         self.timer.begin(&cmd);
 
@@ -223,21 +207,11 @@ impl Engine for Steamling {
             cmd.change(image.raw(), Use::DRAW, Use::LOOK);
         }
 
-        let mut how = "ok_steamling";
-        if let Some((view, which)) = target {
-            let (to, given) = (job.output.image, &job.frame.output);
-            let layout = given.layout_or(vk::ImageLayout::GENERAL);
-            cmd.change(to, Use::game(layout), Use::DRAW);
-            cmd.draw(&self.finish[which].drawing, finish, bytes(&frame), view, Rect { x: given.x.into(), y: given.y.into(), w: output.0, h: output.1 });
-            cmd.change(to, Use::DRAW, Use::game(layout));
-        } else if let Some(aside) = &mut self.aside {
-            frame.params.output_origin = 0;
-            cmd.draw_next(aside, Use::COPY_FROM);
-            aside.ready = true;
-            cmd.draw(&self.finish[0].drawing, finish, bytes(&frame), aside.view(), Rect::of(output.0, output.1));
-            hand_over(&cmd, aside, Use::DRAW, job);
-            how = "ok_steamling_copied";
-        }
+        self.targets.open(&cmd, job, &target);
+        let (which, how) = if target.direct { (theirs.unwrap_or(0), "ok_steamling") } else { (0, "ok_steamling_copied") };
+        let at = |shift: u32| (target.origin >> shift & 0xffff) as i32;
+        cmd.draw(&self.finish[which].drawing, finish, bytes(&frame), target.view, Rect { x: at(0), y: at(16), w: output.0, h: output.1 });
+        self.targets.close(&cmd, job, &target);
         inputs.give_back(&cmd);
         self.timer.end(&cmd);
         self.frames += 1;
