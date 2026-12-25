@@ -34,8 +34,8 @@ impl Backend {
     fn row(self) -> &'static (Backend, &'static str, &'static str) { BACKENDS.iter().find(|b| b.0 == self).unwrap_or(&BACKENDS[0]) }
     pub fn name(self) -> &'static str { self.row().1 }
     pub fn tag(self) -> &'static str { self.row().2 }
-    /// What Automatic comes down to.
-    pub fn or_automatic(self) -> Self { if self == Auto { Fsr3 } else { self } }
+    /// Automatic is our own: it comes closest to the ideal picture and costs least.
+    pub fn or_automatic(self) -> Self { if self == Auto { Steamling } else { self } }
 }
 
 /// A `NEURALSCALE_...` variable, if it's set to anything.

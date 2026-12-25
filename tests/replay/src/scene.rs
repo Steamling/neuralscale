@@ -391,7 +391,7 @@ fn road(x: f32, y: f32, t: u32, speed: f32) -> Point {
     if far > 0.0 && from_hub < 0.9 {
         let angle = dy.atan2(dx) - spin * time;
         let spoke = (angle * 10.0 / std::f32::consts::TAU).rem_euclid(1.0) < 0.14;
-        if from_hub > 0.75 || from_hub < 0.15 || spoke {
+        if !(0.15..=0.75).contains(&from_hub) || spoke {
             let back = dy.atan2(dx) - spin;
             let w = before([then[0] + from_hub * back.cos(), then[1] + from_hub * back.sin(), then[2]]);
             hit(far, if from_hub > 0.75 { [0.7, 0.1, 0.08] } else { [0.9, 0.9, 0.95] }, w);

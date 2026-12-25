@@ -196,12 +196,12 @@ impl Upscaler {
     }
 
     fn slot(&mut self, backend: Backend) -> &mut dyn AnySlot {
-        match backend.or_automatic() {
+        match backend {
+            Backend::Fsr3 => &mut self.fsr3,
             Backend::Sgsr2 => &mut self.sgsr2,
-            Backend::Steamling => &mut self.steamling,
+            Backend::Auto | Backend::Steamling => &mut self.steamling,
             Backend::Lite => &mut self.lite,
             Backend::LiteNpu => &mut self.lite_npu,
-            _ => &mut self.fsr3,
         }
     }
 
@@ -238,9 +238,9 @@ impl Upscaler {
         let Self { views, frame, patience, assets, gpu, .. } = self;
         let mut attempt = Attempt { views, frame: *frame, patience: *patience, assets, gpu, commands, job };
         match backend {
-            Backend::Auto | Backend::Fsr3 => attempt.with(&mut self.fsr3),
+            Backend::Fsr3 => attempt.with(&mut self.fsr3),
             Backend::Sgsr2 => attempt.with(&mut self.sgsr2),
-            Backend::Steamling => attempt.with(&mut self.steamling),
+            Backend::Auto | Backend::Steamling => attempt.with(&mut self.steamling),
             Backend::Lite => attempt.with(&mut self.lite),
             Backend::LiteNpu => attempt.with(&mut self.lite_npu),
         }
@@ -270,9 +270,9 @@ impl Upscaler {
             _ => self.last = Some(wanted),
         }
         let order: &[Backend] = match wanted {
-            Backend::Fsr3 | Backend::Auto => &[Backend::Fsr3],
+            Backend::Fsr3 => &[Backend::Fsr3],
             // the closest there is without drawing
-            Backend::Steamling => &[Backend::Steamling, Backend::Sgsr2, Backend::Fsr3],
+            Backend::Steamling | Backend::Auto => &[Backend::Steamling, Backend::Sgsr2, Backend::Fsr3],
             _ => &[wanted, Backend::Fsr3],
         };
         let mut why = None;

@@ -88,7 +88,7 @@ Set these in the environment of the game. On Steamling, Governor does it for you
 | Setting | What it does |
 |---|---|
 | `VK_INSTANCE_LAYERS=VK_LAYER_STEAMLING_neuralscale` | Loads the layer |
-| `NEURALSCALE` | The upscaler, by its name in the table above. `auto` is FSR 3.1 |
+| `NEURALSCALE` | The upscaler, by its name in the table above. `auto` is the Steamling Upscaler |
 | `NEURALSCALE_SHARPNESS` | 0 to 100 |
 | `NEURALSCALE_DIR` | Where the shaders are, if not in `/usr/share/neuralscale` |
 | `NEURALSCALE_COLOR` | `srgb` or `pq`, for games whose colors come out wrong |
