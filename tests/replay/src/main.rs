@@ -209,6 +209,10 @@ fn main() -> Result<()> {
         std::process::exit(2);
     };
     let frames = args.get(1).map_or(Ok(5), |n| n.parse())?;
+    // a game goes on while an upscaler is being set up, but these pictures should be the same every time
+    if std::env::var_os("NEURALSCALE_SET_UP_WAIT_MS").is_none() {
+        std::env::set_var("NEURALSCALE_SET_UP_WAIT_MS", "600000");
+    }
     play(s, frames, args.get(2).map(String::as_str))
 }
 

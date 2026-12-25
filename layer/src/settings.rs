@@ -34,12 +34,16 @@ impl Backend {
     fn row(self) -> &'static (Backend, &'static str, &'static str) { BACKENDS.iter().find(|b| b.0 == self).unwrap_or(&BACKENDS[0]) }
     pub fn name(self) -> &'static str { self.row().1 }
     pub fn tag(self) -> &'static str { self.row().2 }
+    /// What Automatic comes down to.
+    pub fn or_automatic(self) -> Self { if self == Auto { Fsr3 } else { self } }
 }
 
 /// A `NEURALSCALE_...` variable, if it's set to anything.
 pub fn var(name: &str) -> Option<String> { std::env::var(format!("NEURALSCALE_{name}")).ok().filter(|v| !v.is_empty()) }
 
 pub fn on(name: &str) -> bool { var(name).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) }
+
+fn millis(name: &str, usual: u64) -> Duration { Duration::from_millis(var(name).and_then(|v| v.parse().ok()).unwrap_or(usual)) }
 
 /// The settings that hold for as long as the game runs.
 pub struct Fixed {
@@ -54,6 +58,9 @@ pub struct Fixed {
     /// resets a GPU that gets nothing done for half a second, so this has to be a lot shorter,
     /// except to test on a slow computer.
     pub npu_wait: Duration,
+    /// How long a frame waits for an upscaler that's still being set up. A game shouldn't, but a
+    /// test wants the same pictures every time.
+    pub patience: Duration,
 }
 
 pub fn fixed() -> &'static Fixed {
@@ -64,7 +71,8 @@ pub fn fixed() -> &'static Fixed {
         auto_exposure: on("AUTO_EXPOSURE"),
         no_display_mv: on("NO_DISPLAY_MV"),
         own_card: on("OWN_CARD"),
-        npu_wait: Duration::from_millis(var("NPU_WAIT_MS").and_then(|v| v.parse().ok()).unwrap_or(250)),
+        npu_wait: millis("NPU_WAIT_MS", 250),
+        patience: millis("SET_UP_WAIT_MS", 0),
     })
 }
 

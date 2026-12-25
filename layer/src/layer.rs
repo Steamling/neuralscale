@@ -275,7 +275,7 @@ unsafe extern "system" fn create_device(physical: vk::PhysicalDevice, info: *con
     let driver = properties.device_name_as_c_str().unwrap_or(c"?").to_string_lossy().into_owned();
     say!(INFO, "on {driver}: {has:?}");
 
-    let mut work = Work { upscaler: Upscaler::new(gpu, settings::fixed().assets.clone()), governor: Governor::new(), status: Status::new(driver) };
+    let mut work = Work { upscaler: Upscaler::new(gpu, settings::fixed().assets.clone(), settings::fixed().patience), governor: Governor::new(), status: Status::new(driver) };
     let live = work.governor.settings();
     work.show(&live, &Frame::default(), &Outcome { tag: live.backend.tag(), reason: "standby".into(), ..Default::default() });
     let either = |a: &CStr, b: &CStr| next(device, a.as_ptr()).or_else(|| next(device, b.as_ptr()));
@@ -392,11 +392,18 @@ unsafe extern "system" fn cmd_update_buffer(commands: vk::CommandBuffer, buffer:
 impl Device {
     /// The CPU sees a piece of memory from now on. There may be a mailbox in it.
     fn mapped(&self, memory: vk::DeviceMemory, offset: u64, size: u64, at: usize) {
+        let mut found = false;
         for b in lock(&self.mailboxes).iter_mut().filter(|b| b.memory == memory && b.offset >= offset) {
             let inside = b.offset - offset;
             if size == vk::WHOLE_SIZE || inside + Mailbox::BYTES <= size {
                 b.at = at + inside as usize;
+                found = true;
             }
+        }
+        // Nearly always a bridge DLL's, which a game loads some time before the first frame.
+        if let Some(work) = lock(&self.work).as_mut().filter(|_| found) {
+            let live = work.governor.settings();
+            work.upscaler.prepare(&live);
         }
     }
 
