@@ -32,6 +32,8 @@ what isn't upscaling, such as AMD's frame generation, goes on to the game's own 
 
 This can't reach a game that has FSR built into its program instead of in a file of its own.
 
+[How NeuralScale is put together](docs/design.md) has the rest, and why it's done this way.
+
 | Upscaler | What it is | Name in the settings |
 |---|---|---|
 | FSR 3.1 | Follows AMD's FSR 3.1, without machine learning. Fast, and works everywhere | `fsr3` |
@@ -117,11 +119,13 @@ tests/dll/run.sh neuralscale_bridge.dll vulkan.dll # games with each version of 
 They don't need a real GPU: Mesa's software driver works too. Each script starts with what it needs.
 
 `tests/replay` plays a small scene through the layer without a game. With `REPLAY_SCORE=1` it says how
-close each upscaler comes to a picture drawn at full size, for a street with brick walls, thin wires,
-leaves, moving shadows and somebody walking past:
+close each upscaler comes to a picture drawn at full size. There's a street with brick walls, thin wires,
+leaves, moving shadows and somebody walking past, and a road between houses with a fence, a rolling wheel
+and rain:
 
 ```sh
 NEURALSCALE=steamling REPLAY_SCORE=1 replay stroll 16
+NEURALSCALE=steamling REPLAY_SCORE=1 replay drive 16
 ```
 
 With `REPLAY_HURT=1`, or any other number, some frames come with sizes and values that make no sense.
