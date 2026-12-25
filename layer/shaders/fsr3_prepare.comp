@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 // FSR 3.1, first pass: gets the motion vectors ready. Runs at the render size (rw x rh).
 // Performs 3x3 closest-depth MV dilation, exact NGX/FFX MV scaling, MVJittered cancellation,
 // and computes depth/velocity discontinuity reactivity to eliminate character ghost trails.
@@ -29,6 +30,8 @@ layout(push_constant) uniform PC {
     uint  react_base;
     uint  pad0;
 } pc;
+
+#include "depths.glsl"
 
 ivec2 unpackBase(uint b) {
     return ivec2(int(b & 0xFFFFu), int(b >> 16u));
@@ -87,34 +90,13 @@ void main() {
     bool dep_inv   = (pc.flags & 2u) != 0u;
 
     ivec2 best_q = p;
-    float center_d = 0.0;
     float best_d = 0.0;
     float far_d = 0.0;
-
     if (has_depth) {
-        ivec2 d_max = dep_sz - ivec2(1);
-        ivec2 dp_c  = clamp(d_base + p, ivec2(0), d_max);
-        center_d = texelFetch(u_depth, dp_c, 0).r;
-        best_d = center_d;
-        far_d = center_d;
-        best_q = p;
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                if (dx == 0 && dy == 0) continue;
-                ivec2 pq = clamp(p + ivec2(dx, dy), ivec2(0), r_lim);
-                ivec2 q  = clamp(d_base + pq, ivec2(0), d_max);
-                float d  = texelFetch(u_depth, q, 0).r;
-                bool closer = dep_inv ? (d > best_d) : (d < best_d);
-                if (closer) {
-                    best_d = d;
-                    best_q = pq;
-                }
-                bool farther = dep_inv ? (d < far_d) : (d > far_d);
-                if (farther) {
-                    far_d = d;
-                }
-            }
-        }
+        Depths around = depthsAround(u_depth, p, d_base, ivec2(pc.rw, pc.rh), dep_inv);
+        best_q = p + around.which;
+        best_d = around.nearest;
+        far_d = around.farthest;
     }
 
     vec2 vel_dilated = fetchRawMV(best_q, mv_sz, m_base, r_lim);

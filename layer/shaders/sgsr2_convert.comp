@@ -7,6 +7,7 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 #include "sgsr2.glsl"
+#include "depths.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2D InputColor;
 layout(set = 0, binding = 2) uniform sampler2D InputDepth;
@@ -57,20 +58,9 @@ void main() {
     ivec2 best_q = p;
     float NearestZ = dep_inv ? 0.0 : 1.0;
     if (has_depth) {
-        ivec2 d_max = dep_sz - ivec2(1);
-        NearestZ = texelFetch(InputDepth, clamp(d_base + p, ivec2(0), d_max), 0).x;
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                if (dx == 0 && dy == 0) continue;
-                ivec2 pq = clamp(p + ivec2(dx, dy), ivec2(0), r_lim);
-                float d  = texelFetch(InputDepth, clamp(d_base + pq, ivec2(0), d_max), 0).x;
-                bool closer = dep_inv ? (d > NearestZ) : (d < NearestZ);
-                if (closer) {
-                    NearestZ = d;
-                    best_q = pq;
-                }
-            }
-        }
+        Depths around = depthsAround(InputDepth, p, d_base, ivec2(params.renderSize), dep_inv);
+        best_q = p + around.which;
+        NearestZ = around.nearest;
     }
 
     // Dilated UV velocity -> SGSR 2 NDC motion convention: PrevUV = ViewportUV - 0.5 * motion = ViewportUV + vel
