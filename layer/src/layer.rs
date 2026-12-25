@@ -29,6 +29,8 @@ struct Made {
     w: u32,
     h: u32,
     usage: vk::ImageUsageFlags,
+    /// It has been part of a frame, so there may be a view of it.
+    used: bool,
 }
 
 /// No image is wider or higher, on any GPU this runs on.
@@ -48,8 +50,24 @@ fn size(said: [u32; 2], given: &ImageRef, made: Option<Made>) -> (u32, u32) {
 #[derive(Default)]
 struct Images {
     made: HashMap<vk::Image, Made>,
-    /// Destroyed since the last frame.
+    /// The used ones that were destroyed since the last frame.
     gone: Vec<vk::Image>,
+}
+
+impl Images {
+    /// What's known about an image of a frame's.
+    fn use_one(&mut self, given: &ImageRef) -> Option<Made> {
+        let made = self.made.get_mut(&vk::Image::from_raw(given.image))?;
+        made.used = true;
+        Some(*made)
+    }
+
+    /// Games make and destroy images by the thousand, and few of them are ever part of a frame.
+    fn destroyed(&mut self, image: vk::Image) {
+        if self.made.remove(&image).is_some_and(|m| m.used) {
+            self.gone.push(image);
+        }
+    }
 }
 
 /// A buffer that has the size of a mailbox, and may be a bridge DLL's.
@@ -346,19 +364,14 @@ unsafe extern "system" fn create_image(device: vk::Device, info: *const vk::Imag
     let result = (d.raw.fp_v1_0().create_image)(device, info, allocator, made);
     if result == vk::Result::SUCCESS {
         let vk::ImageCreateInfo { format, extent, usage, .. } = *info;
-        lock(&d.images).made.insert(*made, Made { format, w: extent.width, h: extent.height, usage });
+        lock(&d.images).made.insert(*made, Made { format, w: extent.width, h: extent.height, usage, used: false });
     }
     result
 }
 
 unsafe extern "system" fn destroy_image(device: vk::Device, image: vk::Image, allocator: *const vk::AllocationCallbacks) {
     let Some(d) = device_of(device) else { return };
-    {
-        let mut images = lock(&d.images);
-        if images.made.remove(&image).is_some() {
-            images.gone.push(image);
-        }
-    }
+    lock(&d.images).destroyed(image);
     (d.raw.fp_v1_0().destroy_image)(device, image, allocator);
 }
 
@@ -425,22 +438,24 @@ impl Device {
 
         let mut images = lock(&self.images);
         work.upscaler.views.forget(&std::mem::take(&mut images.gone));
-        let made = |r: &ImageRef| images.made.get(&vk::Image::from_raw(r.image)).copied();
-        let picture = |r: &ImageRef| {
+        let mut picture = |r: &ImageRef| {
             let format = vk::Format::from_raw(r.format);
-            let known = || made(r).map_or(format, |m| m.format);
-            Picture { image: vk::Image::from_raw(r.image), format: if format == vk::Format::UNDEFINED { known() } else { format } }
+            let known = images.use_one(r).map_or(format, |m| m.format);
+            Picture { image: vk::Image::from_raw(r.image), format: if format == vk::Format::UNDEFINED { known } else { format } }
         };
-        let output = made(&frame.output);
-        (frame.render_w, frame.render_h) = size([frame.render_w, frame.render_h], &frame.color, made(&frame.color));
+        let [color, depth, motion] = [&frame.color, &frame.depth, &frame.motion].map(&mut picture);
+        let [reactive, exposure, finished] = [&frame.reactive, &frame.exposure, &frame.output].map(&mut picture);
+        let [input, output] = [&frame.color, &frame.output].map(|r| images.use_one(r));
+        drop(images);
+        (frame.render_w, frame.render_h) = size([frame.render_w, frame.render_h], &frame.color, input);
         (frame.output_w, frame.output_h) = size([frame.output_w, frame.output_h], &frame.output, output);
         let job = Job {
-            color: picture(&frame.color),
-            depth: picture(&frame.depth),
-            motion: picture(&frame.motion),
-            reactive: picture(&frame.reactive),
-            exposure: picture(&frame.exposure),
-            output: picture(&frame.output),
+            color,
+            depth,
+            motion,
+            reactive,
+            exposure,
+            output: finished,
             output_writable: output.is_some_and(|m| m.usage.contains(vk::ImageUsageFlags::STORAGE)),
             output_drawable: output.is_some_and(|m| m.usage.contains(vk::ImageUsageFlags::COLOR_ATTACHMENT)),
             render: (frame.render_w, frame.render_h),
@@ -449,7 +464,6 @@ impl Device {
             sharpness: live.sharpness,
             frame,
         };
-        drop(images);
         if job.color.image == vk::Image::null() || job.output.image == vk::Image::null() || [frame.render_w, frame.render_h, frame.output_w, frame.output_h].contains(&0) {
             return Outcome { tag: live.backend.tag(), reason: "empty_frame".into(), ..Default::default() };
         }
@@ -527,4 +541,23 @@ pub unsafe extern "system" fn get_instance_proc_addr(instance: vk::Instance, nam
         return ours;
     }
     (instance_of(instance)?.next)(instance, name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_used_images_are_missed() {
+        let mut images = Images::default();
+        let plain = Made { format: vk::Format::R8_UNORM, w: 1, h: 1, usage: Default::default(), used: false };
+        for i in 1..=1000 {
+            images.made.insert(vk::Image::from_raw(i), plain);
+        }
+        assert!(images.use_one(&ImageRef { image: 7, ..Default::default() }).is_some());
+        assert!(images.use_one(&ImageRef::default()).is_none());
+        (1..=1000).for_each(|i| images.destroyed(vk::Image::from_raw(i)));
+        assert!(images.made.is_empty());
+        assert_eq!(images.gone, [vk::Image::from_raw(7)]);
+    }
 }
