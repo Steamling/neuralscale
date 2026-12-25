@@ -6,7 +6,7 @@ use crate::governor::Governor;
 use crate::gpu::Gpu;
 use crate::inputs::{Job, Picture};
 use crate::loader;
-use crate::settings;
+use crate::settings::{self, Textures};
 use crate::status::Status;
 use crate::upscaler::{Outcome, Upscaler};
 use crate::{rdr2, say, spoof};
@@ -246,6 +246,16 @@ unsafe extern "system" fn create_device(physical: vk::PhysicalDevice, info: *con
     let made_up = |name: &CStr| spoof::EXTENSIONS.contains(&name) && !offered.iter().any(|e| e.extension_name_as_c_str() == Ok(name));
     let names: Vec<_> = asked.iter().copied().filter(|n| !made_up(CStr::from_ptr(*n))).collect();
 
+    if !settings::fixed().upscales {
+        let result = create(physical, info, allocator, made);
+        if result == vk::Result::SUCCESS {
+            let device = *made;
+            let raw = ash::Device::load_with(|name| pointer(loader::find(name, |n| next(device, n.as_ptr()))), device);
+            put(&DEVICES, loader::owner(device), Device { raw, next, map2: None, unmap2: None, images: Default::default(), mailboxes: Default::default(), work: Default::default() });
+        }
+        return result;
+    }
+
     let support = Support::ask(&instance.raw, physical, &offered);
     let (mut result, mut has) = support.create(info, &names, |with| create(physical, with, allocator, made));
     if result != vk::Result::SUCCESS {
@@ -373,6 +383,29 @@ unsafe extern "system" fn destroy_image(device: vk::Device, image: vk::Image, al
     let Some(d) = device_of(device) else { return };
     lock(&d.images).destroyed(image);
     (d.raw.fp_v1_0().destroy_image)(device, image, allocator);
+}
+
+/// The same sampler, but lighter. Only one that picks from smaller copies of a texture has any to pick
+/// from, and one that compares depths is for shadows.
+fn lighter(mut s: vk::SamplerCreateInfo, how: Textures) -> vk::SamplerCreateInfo {
+    if s.compare_enable != 0 || s.unnormalized_coordinates != 0 {
+        return s;
+    }
+    if s.max_lod > s.min_lod {
+        // no driver has to go further than 2
+        s.mip_lod_bias = if s.mip_lod_bias < 2.0 { (s.mip_lod_bias + how.smaller).min(2.0) } else { s.mip_lod_bias };
+    }
+    if s.anisotropy_enable != 0 && s.max_anisotropy > how.looks {
+        s.max_anisotropy = how.looks;
+        s.anisotropy_enable = (how.looks > 1.0).into();
+    }
+    s
+}
+
+unsafe extern "system" fn create_sampler(device: vk::Device, info: *const vk::SamplerCreateInfo, allocator: *const vk::AllocationCallbacks, made: *mut vk::Sampler) -> vk::Result {
+    let Some(d) = device_of(device) else { return FAILED };
+    let ours = settings::fixed().textures.map_or(*info, |how| lighter(*info, how));
+    (d.raw.fp_v1_0().create_sampler)(device, &ours, allocator, made)
 }
 
 // ---- the doorbell
@@ -503,10 +536,19 @@ macro_rules! ours {
     };
 }
 
+/// Only what the settings call for, so that the game reaches the driver directly for the rest.
 unsafe fn device_function(name: &CStr) -> vk::PFN_vkVoidFunction {
-    ours!(name.to_bytes(),
+    let fixed = settings::fixed();
+    let always = ours!(name.to_bytes(),
         b"vkGetDeviceProcAddr" => get_device_proc_addr: PFN_vkGetDeviceProcAddr,
         b"vkDestroyDevice" => destroy_device: PFN_vkDestroyDevice,
+    );
+    let textures = || if fixed.textures.is_some() { ours!(name.to_bytes(), b"vkCreateSampler" => create_sampler: PFN_vkCreateSampler,) } else { None };
+    always.or_else(textures).or_else(|| if fixed.upscales { upscaling_function(name) } else { None })
+}
+
+unsafe fn upscaling_function(name: &CStr) -> vk::PFN_vkVoidFunction {
+    ours!(name.to_bytes(),
         b"vkCreateBuffer" => create_buffer: PFN_vkCreateBuffer,
         b"vkDestroyBuffer" => destroy_buffer: PFN_vkDestroyBuffer,
         b"vkBindBufferMemory" => bind_buffer_memory: PFN_vkBindBufferMemory,
@@ -549,7 +591,7 @@ pub unsafe extern "system" fn get_device_proc_addr(device: vk::Device, name: *co
     let c = CStr::from_ptr(name);
     device_function(c).or_else(|| {
         let next = (device_of(device)?.next)(device, name)?;
-        newer_function(c).or(Some(next))
+        if settings::fixed().upscales { newer_function(c).or(Some(next)) } else { Some(next) }
     })
 }
 
@@ -565,6 +607,24 @@ pub unsafe extern "system" fn get_instance_proc_addr(instance: vk::Instance, nam
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn samplers_get_lighter() {
+        let how = Textures { smaller: 1.0, looks: 1.0 };
+        let usual = vk::SamplerCreateInfo { max_lod: 1000.0, mip_lod_bias: -0.5, anisotropy_enable: 1, max_anisotropy: 16.0, ..Default::default() };
+        let of = |s: vk::SamplerCreateInfo, how| {
+            let s = lighter(s, how);
+            (s.mip_lod_bias, s.anisotropy_enable, s.max_anisotropy)
+        };
+        assert_eq!(of(usual, how), (0.5, 0, 1.0));
+        assert_eq!(of(usual, Textures { smaller: 0.5, looks: 4.0 }), (0.0, 1, 4.0));
+        assert_eq!(of(vk::SamplerCreateInfo { mip_lod_bias: 1.75, ..usual }, how), (2.0, 0, 1.0));
+        assert_eq!(of(vk::SamplerCreateInfo { mip_lod_bias: 3.0, ..usual }, how), (3.0, 0, 1.0));
+        // one for a texture without smaller copies, one that looks less than that anyway, and one for shadows
+        assert_eq!(of(vk::SamplerCreateInfo { max_lod: 0.0, ..usual }, how), (-0.5, 0, 1.0));
+        assert_eq!(of(vk::SamplerCreateInfo { max_anisotropy: 2.0, ..usual }, Textures { smaller: 0.5, looks: 4.0 }), (0.0, 1, 2.0));
+        assert_eq!(of(vk::SamplerCreateInfo { compare_enable: 1, ..usual }, how), (-0.5, 1, 16.0));
+    }
 
     #[test]
     fn only_used_images_are_missed() {

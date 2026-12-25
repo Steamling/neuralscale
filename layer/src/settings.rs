@@ -45,8 +45,31 @@ pub fn on(name: &str) -> bool { var(name).is_some_and(|v| v == "1" || v.eq_ignor
 
 fn millis(name: &str, usual: u64) -> Duration { Duration::from_millis(var(name).and_then(|v| v.parse().ok()).unwrap_or(usual)) }
 
+/// How much coarser the textures get. On a handheld they're what takes the most memory traffic, and
+/// next to nothing of a game's finest ones can be seen in a picture this small.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Textures {
+    /// How many steps smaller, on top of what the game asks for.
+    pub smaller: f32,
+    /// How many times a slanted surface may be looked at for one pixel.
+    pub looks: f32,
+}
+
+impl Textures {
+    fn parse(level: &str) -> Option<Self> {
+        match level.trim() {
+            "low" => Some(Self { smaller: 0.5, looks: 4.0 }),
+            "lowest" => Some(Self { smaller: 1.0, looks: 1.0 }),
+            _ => None,
+        }
+    }
+}
+
 /// The settings that hold for as long as the game runs.
 pub struct Fixed {
+    /// Off, the layer leaves everything about the game alone but its textures.
+    pub upscales: bool,
+    pub textures: Option<Textures>,
     pub assets: PathBuf,
     /// The game's colors aren't linear HDR, whatever it says.
     pub not_hdr: bool,
@@ -65,12 +88,15 @@ pub struct Fixed {
 
 pub fn fixed() -> &'static Fixed {
     static FIXED: OnceLock<Fixed> = OnceLock::new();
+    let upscales = std::env::var("NEURALSCALE").map_or(true, |b| !b.trim().eq_ignore_ascii_case("off"));
     FIXED.get_or_init(|| Fixed {
+        upscales,
+        textures: var("TEXTURES").and_then(|t| Textures::parse(&t)),
         assets: var("DIR").unwrap_or_else(|| option_env!("NEURALSCALE_DATADIR").unwrap_or("/usr/share/neuralscale").into()).into(),
         not_hdr: var("COLOR").is_some_and(|c| c == "srgb" || c == "pq"),
         auto_exposure: on("AUTO_EXPOSURE"),
         no_display_mv: on("NO_DISPLAY_MV"),
-        own_card: on("OWN_CARD"),
+        own_card: on("OWN_CARD") || !upscales,
         npu_wait: millis("NPU_WAIT_MS", 250),
         patience: millis("SET_UP_WAIT_MS", 0),
     })
