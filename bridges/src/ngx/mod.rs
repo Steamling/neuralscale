@@ -7,7 +7,7 @@
 
 mod params;
 
-use crate::common::{put, quality_of, ratio, scale, State, Texture};
+use crate::common::{self, put, quality_of, ratio, scale, State, Texture};
 use crate::interop::Handles;
 use crate::link::Link;
 use ash::vk::{self, Handle};
@@ -77,8 +77,9 @@ unsafe extern "system" fn optimal_settings(params: *const Params) -> Status {
     p.set_float("SuperSampling.ScaleFactor", size);
     p.set_whole("OutWidth", render[0]);
     p.set_whole("OutHeight", render[1]);
-    p.set_whole("DLSS.Get.Dynamic.Max.Render.Width", output[0]);
-    p.set_whole("DLSS.Get.Dynamic.Max.Render.Height", output[1]);
+    let most = output.map(|size| (size as f32 / common::ratio(quality::NATIVE)) as u32);
+    p.set_whole("DLSS.Get.Dynamic.Max.Render.Width", most[0]);
+    p.set_whole("DLSS.Get.Dynamic.Max.Render.Height", most[1]);
     p.set_whole("DLSS.Get.Dynamic.Min.Render.Width", least[0]);
     p.set_whole("DLSS.Get.Dynamic.Min.Render.Height", least[1]);
     p.set_float("Sharpness", 0.0);

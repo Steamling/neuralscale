@@ -249,7 +249,8 @@ unsafe extern "system" fn xessGetOptimalInputResolution(_: *mut Context, output:
     if code == OK {
         const ULTRA_PERFORMANCE: u32 = 100;
         render_size(output, ULTRA_PERFORMANCE, least);
-        give(most, *output);
+        const NATIVE: u32 = 106;
+        render_size(output, NATIVE, most);
     }
     code
 }

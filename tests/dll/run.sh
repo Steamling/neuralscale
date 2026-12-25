@@ -59,6 +59,13 @@ play fsr4-v4.0.2 fsr4 amd_fidelityfx_vk - -I"${sdk}-v2.0.0/Kits/FidelityFX/api/i
 play xess xess libxess - -I"${headers}/xess/inc"
 play dlss ngx nvngx - -I"${headers}/dlss/include"
 play dlss-old-names ngx nvngx old -I"${headers}/dlss/include"
+# at most 42 percent of each side, whatever quality the game asks for
+export NEURALSCALE_RENDER=42
+play small-fsr2 fsr2 ffx_fsr2_api_x64 - -I"${headers}/fsr-v2.2.1/src/ffx-fsr2-api"
+play small-fsr4 fsr4 amd_fidelityfx_vk - -I"${sdk}-v1.1.4/ffx-api/include/ffx_api"
+play small-xess xess libxess - -I"${headers}/xess/inc"
+play small-dlss ngx nvngx - -I"${headers}/dlss/include"
+unset NEURALSCALE_RENDER
 
 # The way a game gets it on Steamling: its own library stays where it is, and Wine takes ours.
 api=(-I"${sdk}-v1.1.4/ffx-api/include/ffx_api")

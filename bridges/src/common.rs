@@ -3,6 +3,7 @@
 use ash::vk;
 use neuralscale_proto::quality;
 use std::ffi::c_void;
+use std::sync::OnceLock;
 
 /// What a game last did with a texture, or lets us do.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,8 +60,19 @@ impl Texture {
     pub fn new(object: *mut c_void, state: State) -> Self { Self { object, view: 0, size: [0; 2], state } }
 }
 
-/// How much bigger the output is than the render, each way.
+/// How much bigger the output is than the render, each way. The game asks for this, so it's also
+/// where a game can be made to draw less than it offers itself: `NEURALSCALE_RENDER` is how many
+/// percent of each side it may draw at most.
 pub fn ratio(q: u32) -> f32 {
+    static LEAST: OnceLock<f32> = OnceLock::new();
+    let least = *LEAST.get_or_init(|| {
+        let most = std::env::var("NEURALSCALE_RENDER").ok().and_then(|v| v.trim().parse::<f32>().ok());
+        most.filter(|p| (20.0..100.0).contains(p)).map_or(1.0, |p| 100.0 / p)
+    });
+    usual_ratio(q).max(least)
+}
+
+fn usual_ratio(q: u32) -> f32 {
     match q {
         quality::NATIVE => 1.0,
         quality::ULTRA_QUALITY => 1.3,

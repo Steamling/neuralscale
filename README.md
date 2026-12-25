@@ -91,6 +91,7 @@ Set these in the environment of the game. On Steamling, Governor does it for you
 | `NEURALSCALE` | The upscaler, by its name in the table above. `auto` is the Steamling Upscaler |
 | `NEURALSCALE_SHARPNESS` | 0 to 100 |
 | `NEURALSCALE_DIR` | Where the shaders are, if not in `/usr/share/neuralscale` |
+| `NEURALSCALE_RENDER` | How many percent of the picture's width and height a game may draw at most, from 20. It gets that as its best quality, for games too heavy even at their own lowest |
 | `NEURALSCALE_COLOR` | `srgb` or `pq`, for games whose colors come out wrong |
 | `NEURALSCALE_AUTO_EXPOSURE=1` | Measures the brightness itself, for games that come out too dark or too bright |
 | `NEURALSCALE_NO_DISPLAY_MV=1` | For games that smear or ghost when things move |
