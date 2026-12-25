@@ -124,7 +124,7 @@ impl Shot {
     pub fn with_color(self, view: vk::ImageView) -> Self { Self { color: Color { view, ..self.color }, ..self } }
 }
 
-pub trait Network: Sized {
+pub trait Network: Sized + Send + 'static {
     /// The least the game may draw at.
     const LEAST: (u32, u32);
     /// For the reasons in the status file.

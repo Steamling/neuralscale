@@ -4,15 +4,17 @@ use crate::fsr3::Fsr3;
 use crate::fsr4::Fsr4;
 use crate::fsr4_lite::Lite;
 use crate::fsr4_npu::LiteNpu;
-use crate::gpu::{Commands, Gpu, Use, Views};
+use crate::gpu::{Commands, Gpu, Use, Views, SLOTS};
 use crate::inputs::{Done, Job, Reason};
 use crate::say;
 use crate::settings::{Backend, Live};
 use crate::sgsr2::Sgsr2;
 use crate::steamling::Steamling;
 use ash::vk;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// What was done with a frame, for the status file and the bridge DLL.
 #[derive(Default)]
@@ -26,8 +28,8 @@ pub struct Outcome {
     pub frames: u64,
 }
 
-pub trait Engine: Sized {
-    fn new(gpu: &Arc<Gpu>, assets: &std::path::Path) -> Result<Self, Reason>;
+pub trait Engine: Sized + Send + 'static {
+    fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason>;
     /// Start over on the next frame, as after a scene cut.
     fn reset(&mut self);
     fn upscale(&mut self, views: &mut Views, commands: vk::CommandBuffer, job: &Job) -> Result<Done, Reason>;
@@ -37,7 +39,36 @@ pub trait Engine: Sized {
 }
 
 /// An upscaler that's set up the first time it's needed. If that fails, it isn't tried again.
-type Slot<E> = Option<Result<E, Reason>>;
+struct Slot<E> {
+    engine: Option<Result<E, Reason>>,
+    /// The frame it was last needed for, and when that was.
+    last: Option<(u64, Instant)>,
+}
+
+impl<E> Default for Slot<E> {
+    fn default() -> Self { Self { engine: None, last: None } }
+}
+
+impl<E: Engine> Slot<E> {
+    fn ready(&self) -> Option<&E> { self.engine.as_ref()?.as_ref().ok() }
+
+    fn reset(&mut self) {
+        if let Some(Ok(engine)) = &mut self.engine {
+            engine.reset();
+        }
+    }
+
+    /// Takes the upscaler out if nothing has needed it for a while. By then the GPU is done with
+    /// the last frame it did, too.
+    fn unused(&mut self, frame: u64) -> Option<E> {
+        const A_WHILE: Duration = Duration::from_secs(10);
+        let (last, when) = self.last?;
+        if frame - last <= SLOTS as u64 || when.elapsed() < A_WHILE {
+            return None;
+        }
+        self.engine.take()?.ok()
+    }
+}
 
 pub struct Upscaler {
     pub views: Views,
@@ -47,46 +78,86 @@ pub struct Upscaler {
     lite: Slot<Fsr4<Lite>>,
     lite_npu: Slot<Fsr4<LiteNpu>>,
     last: Option<Backend>,
+    frame: u64,
+    /// Lets go of upscalers that aren't used any more. The game doesn't wait for that.
+    leaving: Option<JoinHandle<()>>,
     assets: PathBuf,
     gpu: Arc<Gpu>,
 }
 
+impl Drop for Upscaler {
+    // the device is about to go
+    fn drop(&mut self) { self.see_off() }
+}
+
+/// One frame, for whichever upscaler tries it.
+struct Attempt<'a> {
+    views: &'a mut Views,
+    frame: u64,
+    assets: &'a Path,
+    gpu: &'a Arc<Gpu>,
+    commands: vk::CommandBuffer,
+    job: &'a Job<'a>,
+}
+
+impl Attempt<'_> {
+    fn with<E: Engine>(&mut self, slot: &mut Slot<E>) -> Result<Done, Reason> {
+        slot.last = Some((self.frame, Instant::now()));
+        match slot.engine.get_or_insert_with(|| E::new(self.gpu, self.assets)) {
+            Ok(engine) => engine.upscale(self.views, self.commands, self.job),
+            Err(why) => Err(why.clone()),
+        }
+    }
+}
+
 impl Upscaler {
     pub fn new(gpu: Arc<Gpu>, assets: PathBuf) -> Self {
-        Self { views: Views::default(), fsr3: None, sgsr2: None, steamling: None, lite: None, lite_npu: None, last: None, assets, gpu }
+        let (fsr3, sgsr2, steamling, lite, lite_npu) = Default::default();
+        Self { views: Views::default(), fsr3, sgsr2, steamling, lite, lite_npu, last: None, frame: 0, leaving: None, assets, gpu }
     }
 
     fn reset(&mut self) {
-        fn reset<E: Engine>(slot: &mut Slot<E>) {
-            if let Some(Ok(e)) = slot {
-                e.reset();
-            }
+        self.fsr3.reset();
+        self.sgsr2.reset();
+        self.steamling.reset();
+        self.lite.reset();
+        self.lite_npu.reset();
+    }
+
+    fn see_off(&mut self) {
+        if let Some(thread) = self.leaving.take() {
+            let _ = thread.join();
         }
-        reset(&mut self.fsr3);
-        reset(&mut self.sgsr2);
-        reset(&mut self.steamling);
-        reset(&mut self.lite);
-        reset(&mut self.lite_npu);
+    }
+
+    /// Gives back the memory of upscalers the user has switched away from, 50 to 80 MB each.
+    /// The one on the NPU stays, because the NPU takes seconds to get ready.
+    fn tidy(&mut self) {
+        let frame = self.frame;
+        let gone = (self.fsr3.unused(frame), self.sgsr2.unused(frame), self.steamling.unused(frame), self.lite.unused(frame));
+        if matches!(gone, (None, None, None, None)) {
+            return;
+        }
+        say!(INFO, "letting go of what isn't used any more");
+        self.see_off();
+        self.leaving = std::thread::Builder::new().name("neuralscale-bye".into()).spawn(move || drop(gone)).ok();
     }
 
     fn attempt(&mut self, backend: Backend, commands: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
-        let Self { views, assets, gpu, .. } = self;
-        fn attempt<E: Engine>(slot: &mut Slot<E>, gpu: &Arc<Gpu>, assets: &std::path::Path, views: &mut Views, commands: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
-            match slot.get_or_insert_with(|| E::new(gpu, assets)) {
-                Ok(e) => e.upscale(views, commands, job),
-                Err(why) => Err(why.clone()),
-            }
-        }
+        let Self { views, frame, assets, gpu, .. } = self;
+        let mut attempt = Attempt { views, frame: *frame, assets, gpu, commands, job };
         match backend {
-            Backend::Auto | Backend::Fsr3 => attempt(&mut self.fsr3, gpu, assets, views, commands, job),
-            Backend::Sgsr2 => attempt(&mut self.sgsr2, gpu, assets, views, commands, job),
-            Backend::Steamling => attempt(&mut self.steamling, gpu, assets, views, commands, job),
-            Backend::Lite => attempt(&mut self.lite, gpu, assets, views, commands, job),
-            Backend::LiteNpu => attempt(&mut self.lite_npu, gpu, assets, views, commands, job),
+            Backend::Auto | Backend::Fsr3 => attempt.with(&mut self.fsr3),
+            Backend::Sgsr2 => attempt.with(&mut self.sgsr2),
+            Backend::Steamling => attempt.with(&mut self.steamling),
+            Backend::Lite => attempt.with(&mut self.lite),
+            Backend::LiteNpu => attempt.with(&mut self.lite_npu),
         }
     }
 
     pub fn run(&mut self, commands: vk::CommandBuffer, job: &Job, live: &Live) -> Outcome {
+        self.frame += 1;
+        self.tidy();
         if !live.enabled {
             self.stretch(commands, job);
             return Outcome { active: true, tag: "Off", reason: "bypass_off".into(), ..Default::default() };
@@ -107,7 +178,7 @@ impl Upscaler {
         for &backend in order {
             match self.attempt(backend, commands, job) {
                 Ok(done) => {
-                    let (npu, npu_us) = self.lite_npu.as_ref().filter(|_| backend == Backend::LiteNpu).and_then(|e| e.as_ref().ok()?.npu()).unwrap_or_default();
+                    let (npu, npu_us) = self.lite_npu.ready().filter(|_| backend == Backend::LiteNpu).and_then(Engine::npu).unwrap_or_default();
                     let tag = match (backend == wanted, backend) {
                         // until the NPU is ready, or when it won't work, the GPU does it all
                         (true, Backend::LiteNpu) if !npu => Backend::Lite.tag(),
