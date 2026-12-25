@@ -1,7 +1,7 @@
 //! FSR 4.1.2 Lite: AMD's 1080p network cut down to three blocks, in 8-bit integers.
 
 use crate::fsr4::{Images, Network, Shot};
-use crate::gpu::{self, bind, binding, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Has, Layout, Pass, Sampler, Timer, Use, SAMPLED, SAMPLER, SLOTS, STORAGE, STORAGE_BUFFER, UNIFORM};
+use crate::gpu::{self, bind, binding, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Has, Layout, Old, Pass, Sampler, Timer, Use, SAMPLED, SAMPLER, SLOTS, STORAGE, STORAGE_BUFFER, UNIFORM};
 use crate::inputs::Reason;
 use crate::say;
 use ash::vk;
@@ -95,7 +95,9 @@ pub struct Lite {
     _pool: DescriptorPool,
     /// `STEPS.len()` sets for each slot.
     sets: Vec<vk::DescriptorSet>,
-    scratch: Buffer,
+    /// The network's working memory, as long as it runs here.
+    scratch: Option<Buffer>,
+    old: Old<Buffer>,
     weights: Buffer,
     upload: Buffer,
     settings: Buffer,
@@ -147,12 +149,15 @@ impl Network for Lite {
     }
 
     fn prepare(&mut self, cmd: &Commands) {
-        cmd.zero(&self.scratch);
+        if let Some(scratch) = &self.scratch {
+            cmd.zero(scratch);
+        }
         cmd.copy_buffer(&self.upload, &self.weights);
     }
 
     fn run(&mut self, cmd: &Commands, _: &mut Timer, images: &Images, shot: &Shot) -> Reason {
-        let (slot, scratch) = (self.slot, self.scratch.whole());
+        let Some(scratch) = self.scratch_for(cmd) else { return "lite_buf_alloc".into() };
+        let slot = self.slot;
         self.start(cmd, images, shot, scratch);
         self.fill_in(slot, PREPASS + 1..POSTPASS, images, shot, scratch);
         for (step, pass) in self.passes.iter().enumerate().take(POSTPASS).skip(PREPASS + 1) {
@@ -166,7 +171,26 @@ impl Network for Lite {
     }
 }
 
+/// How the network's working memory is used.
+const WORK: vk::BufferUsageFlags = vk::BufferUsageFlags::from_raw(vk::BufferUsageFlags::STORAGE_BUFFER.as_raw() | vk::BufferUsageFlags::TRANSFER_DST.as_raw());
+
 impl Lite {
+    fn scratch_for(&mut self, cmd: &Commands) -> Option<vk::DescriptorBufferInfo> {
+        if self.scratch.is_none() {
+            let new = self.scratch.insert(Buffer::on_gpu(&self.gpu, SCRATCH, WORK)?);
+            // the borders around what the shaders write have to be empty
+            cmd.zero(new);
+            cmd.wait(Use::CLEAR, Use::SHADER);
+        }
+        self.scratch.as_ref().map(Buffer::whole)
+    }
+
+    /// Gives back the working memory while the network runs elsewhere. `frame` counts up.
+    pub fn rest(&mut self, frame: u64) {
+        self.old.tidy(frame);
+        self.old.keep(frame, self.scratch.take());
+    }
+
     /// The first pass, up to where the network starts.
     pub fn start(&mut self, cmd: &Commands, images: &Images, shot: &Shot, scratch: vk::DescriptorBufferInfo) {
         let slot = self.slot;
@@ -199,9 +223,8 @@ impl Lite {
 
     fn build(gpu: &Arc<Gpu>, weights: &[u8], sampler: Sampler, passes: Vec<Pass>, finish: Pass) -> Option<Self> {
         type U = vk::BufferUsageFlags;
-        let storage = U::STORAGE_BUFFER | U::TRANSFER_DST;
-        let scratch = Buffer::on_gpu(gpu, SCRATCH, storage)?;
-        let on_gpu = Buffer::on_gpu(gpu, WEIGHTS as u64, storage)?;
+        let scratch = Buffer::on_gpu(gpu, SCRATCH, WORK)?;
+        let on_gpu = Buffer::on_gpu(gpu, WEIGHTS as u64, WORK)?;
         let mut upload = Buffer::shared(gpu, WEIGHTS as u64, U::TRANSFER_SRC)?;
         upload.write(0, weights);
         let mut settings = Buffer::shared(gpu, part(SLOTS, 0) as u64, U::UNIFORM_BUFFER)?;
@@ -214,7 +237,7 @@ impl Lite {
         let sizes = [SAMPLER, SAMPLED, STORAGE, UNIFORM, STORAGE_BUFFER].map(|k| (k, count(&|x| x == k)));
         let layouts: Vec<_> = (0..SLOTS).flat_map(|_| passes.iter().map(Pass::set)).collect();
         let (pool, sets) = descriptor_sets(gpu, layouts.len() as u32, &sizes, &layouts)?;
-        Some(Self { passes, finish, _pool: pool, sets, scratch, weights: on_gpu, upload, settings, _sampler: sampler, slot: 0, gpu: gpu.clone() })
+        Some(Self { passes, finish, _pool: pool, sets, scratch: Some(scratch), old: Old::default(), weights: on_gpu, upload, settings, _sampler: sampler, slot: 0, gpu: gpu.clone() })
     }
 
     fn set(&self, slot: usize, step: usize) -> vk::DescriptorSet { self.sets[slot * STEPS.len() + step] }

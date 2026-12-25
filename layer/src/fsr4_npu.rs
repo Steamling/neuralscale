@@ -183,7 +183,9 @@ impl Network for LiteNpu {
         let kept = link.keep(cmd, &self.gpu, place, shot).is_some();
         self.npu.give(Job { place, seq, mark, event, copy });
 
-        if !shown {
+        if shown {
+            self.lite.rest(seq.into());
+        } else {
             // the very first frame has none before it to show
             cmd.wait(Use::WRITE, Use::SHADER);
             self.lite.run(cmd, timer, images, &Shot { measure: false, ..*shot });
