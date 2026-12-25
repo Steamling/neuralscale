@@ -385,12 +385,16 @@ unsafe extern "system" fn destroy_image(device: vk::Device, image: vk::Image, al
     (d.raw.fp_v1_0().destroy_image)(device, image, allocator);
 }
 
-/// The same sampler, but lighter. Only one that picks from smaller copies of a texture has any to pick
-/// from, and one that compares depths is for shadows.
+/// The same sampler, but lighter. That's only for the surfaces of things. A game also samples pictures
+/// it made itself, for shadows, reflections or to find out what's hidden, and goes by the exact copy
+/// it asks for. Surfaces are looked at from a slant, or their texture repeats.
 fn lighter(mut s: vk::SamplerCreateInfo, how: Textures) -> vk::SamplerCreateInfo {
-    if s.compare_enable != 0 || s.unnormalized_coordinates != 0 {
+    let smooth = s.min_filter == vk::Filter::LINEAR && s.mag_filter == vk::Filter::LINEAR;
+    let repeats = [s.address_mode_u, s.address_mode_v].iter().all(|m| [vk::SamplerAddressMode::REPEAT, vk::SamplerAddressMode::MIRRORED_REPEAT].contains(m));
+    if s.compare_enable != 0 || s.unnormalized_coordinates != 0 || !(s.anisotropy_enable != 0 || smooth && repeats) {
         return s;
     }
+    // without a range, there are no smaller copies to pick from
     if s.max_lod > s.min_lod {
         // no driver has to go further than 2
         s.mip_lod_bias = if s.mip_lod_bias < 2.0 { (s.mip_lod_bias + how.smaller).min(2.0) } else { s.mip_lod_bias };
@@ -624,6 +628,11 @@ mod tests {
         assert_eq!(of(vk::SamplerCreateInfo { max_lod: 0.0, ..usual }, how), (-0.5, 0, 1.0));
         assert_eq!(of(vk::SamplerCreateInfo { max_anisotropy: 2.0, ..usual }, Textures { smaller: 0.5, looks: 4.0 }), (0.0, 1, 2.0));
         assert_eq!(of(vk::SamplerCreateInfo { compare_enable: 1, ..usual }, how), (-0.5, 1, 16.0));
+        // without anisotropy it has to be smooth and repeat (which is 0) to be a surface
+        let plain = vk::SamplerCreateInfo { anisotropy_enable: 0, max_anisotropy: 1.0, min_filter: vk::Filter::LINEAR, mag_filter: vk::Filter::LINEAR, ..usual };
+        assert_eq!(of(plain, how), (0.5, 0, 1.0));
+        assert_eq!(of(vk::SamplerCreateInfo { address_mode_v: vk::SamplerAddressMode::CLAMP_TO_EDGE, ..plain }, how), (-0.5, 0, 1.0));
+        assert_eq!(of(vk::SamplerCreateInfo { min_filter: vk::Filter::NEAREST, ..plain }, how), (-0.5, 0, 1.0));
     }
 
     #[test]

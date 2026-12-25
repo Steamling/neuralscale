@@ -125,7 +125,8 @@ impl<E: Engine> Slot<E> {
     fn unused(&mut self, frame: u64) -> Option<E> {
         const A_WHILE: Duration = Duration::from_secs(10);
         let (last, when) = self.last?;
-        if frame - last <= SLOTS as u64 || when.elapsed() < A_WHILE || self.ready().is_none() {
+        // It may have been set up for nothing, if the user had picked another one by then.
+        if frame - last <= SLOTS as u64 || when.elapsed() < A_WHILE || !self.settled(Duration::ZERO) || self.ready().is_none() {
             return None;
         }
         match std::mem::take(&mut self.state) {
@@ -253,10 +254,10 @@ impl Upscaler {
             self.stretch(commands, job);
             return Outcome { active: true, tag: "Off", reason: "bypass_off".into(), ..Default::default() };
         }
-        self.prepare(live);
         let mut wanted = live.backend.or_automatic();
         match self.last {
             Some(last) if last != wanted => {
+                self.prepare(live);
                 let patience = self.patience;
                 if self.slot(wanted).settled(patience) {
                     say!(INFO, "now using {}", wanted.tag());

@@ -77,7 +77,7 @@ unsafe extern "system" fn optimal_settings(params: *const Params) -> Status {
     p.set_float("SuperSampling.ScaleFactor", size);
     p.set_whole("OutWidth", render[0]);
     p.set_whole("OutHeight", render[1]);
-    let most = output.map(|size| (size as f32 / common::ratio(quality::NATIVE)) as u32);
+    let most: [u32; 2] = std::array::from_fn(|i| ((output[i] as f32 / common::ratio(quality::NATIVE)) as u32).max(render[i]));
     p.set_whole("DLSS.Get.Dynamic.Max.Render.Width", most[0]);
     p.set_whole("DLSS.Get.Dynamic.Max.Render.Height", most[1]);
     p.set_whole("DLSS.Get.Dynamic.Min.Render.Width", least[0]);
