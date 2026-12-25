@@ -51,8 +51,10 @@ void main() {
     mediump float weight_past = past.a * MOST * min(same, 1.0);
     if (any(notEqual(before, clamp(before, 0.0, 1.0)))) weight_past = 0.0;
 
-    // Once there's a past, only what's within a pixel of the output adds to it.
-    mediump float narrow = mix(0.7, 0.7 * float(f.size.x * f.size.y) / float(f.render.x * f.render.y), clamp(weight_past, 0.0, 1.0));
+    // Once there's a past, only what's within a pixel of the output adds to it. When everything rushes
+    // by, there's never enough of a past for that.
+    mediump float rush = clamp(speed * 0.07 - 0.7, 0.0, 1.0);
+    mediump float narrow = mix(0.7, 0.7 * float(f.size.x * f.size.y) / float(f.render.x * f.render.y), clamp(weight_past, 0.0, 1.0) * (1.0 - 0.6 * rush));
 
     mediump vec3 sum = vec3(0.0), mean = vec3(0.0), square = vec3(0.0), least = vec3(1.0), most = vec3(-1.0);
     mediump float weight = 0.0, all = 0.0;
@@ -66,7 +68,7 @@ void main() {
         w *= w;
         sum += c * w;
         weight += w;
-        mediump float soft = max(1.0 - far * 0.22, 0.0);
+        mediump float soft = max(1.0 - far * 0.3, 0.0);
         soft *= soft;
         mean += c * soft;
         square += c * c * soft;
@@ -78,13 +80,20 @@ void main() {
     mediump vec3 spread = sqrt(max(square / all - mean * mean, 0.0));
     mediump vec3 now = weight > 1e-3 ? sum / weight : mean;
 
-    // Nothing of what's around here now looks like the past did, so it's no longer there.
-    mediump float room = mix(4.0, 1.25, clamp(speed * 0.5, 0.0, 1.0));
+    // Nothing of what's around here now looks like the past did, so it's no longer there. Or it's a
+    // wire that this frame happened to miss. If it's that, one of the next frames sees it again, so
+    // in what moves, the past counts for less and less until then. Rain and sparks are never seen
+    // again, and would leave a trail.
+    mediump float moves = clamp(speed * 0.5, 0.0, 1.0);
+    mediump float room = mix(4.0, 1.0, moves);
     mediump vec3 clipped = clamp(past.rgb, max(least, mean - spread * room), min(most, mean + spread * room));
-    clipped = mix(clipped, past.rgb, clamp(same - 1.0, 0.0, 1.0));
+    mediump vec3 odd = abs(past.rgb - clipped);
+    weight_past *= 1.0 - 0.75 * moves * clamp(max(odd.r, max(odd.g, odd.b)) * 16.0 - 0.2, 0.0, 1.0);
 
-    weight_past *= mix(0.2, 1.0, clamp(same - 1.0, 0.0, 1.0));
+    mediump float sure = clamp(same - 1.0, 0.0, 1.0);
+    clipped = mix(clipped, past.rgb, sure * clamp(1.9 - speed * 0.07, 0.0, 1.0));
+    weight_past *= mix(0.2, 1.0, sure);
     mediump float total = weight_past + weight;
     mediump vec3 c = total > 1e-3 ? mix(clipped, now, weight / total) : mean;
-    result = vec4(c, clamp(total / mix(MOST, 4.0, clamp(speed * 0.2, 0.0, 1.0)), 0.0, 1.0) * mix(MOST, 4.0, clamp(speed * 0.2, 0.0, 1.0)) / MOST);
+    result = vec4(c, clamp(total, 0.0, mix(MOST, 4.0, clamp(speed * 0.2, 0.0, 1.0))) / MOST);
 }

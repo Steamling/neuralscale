@@ -68,22 +68,22 @@ void main() {
         float mask = texelFetch(Mask, min(origin(f.mask_at) + p, textureSize(Mask, 0) - 1), 0).r;
         trust *= 1.0 - 0.9 * clamp(mask, 0.0, 1.0);
     }
-    // Whether it's as bright around here as it was. A game says nothing about the shadows, lights and
+    // Whether it looks around here as it did. A game says nothing about the shadows, lights and
     // sparks that come and go, but single pixels always differ, since each frame looks elsewhere.
     vec2 one = 1.0 / vec2(f.render);
     vec2 middle = before - f.jitter * one;
-    mediump float now = 0.0, square = 0.0, then = 0.0;
+    mediump vec3 now = vec3(0.0), square = vec3(0.0), then = vec3(0.0);
     const ivec2 AROUND[5] = ivec2[5](ivec2(0), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1), ivec2(1, 1));
     for (int i = 0; i < 5; i++) {
         ivec2 q = clamp(p + AROUND[i], ivec2(0), ivec2(f.render) - 1);
-        mediump float y = packed(texelFetch(Color, origin(f.color_at) + q, 0).rgb * exposure).r;
-        now += y;
-        square += y * y;
-        then += textureLod(Past, middle + vec2(AROUND[i]) * one, 0.0).r;
+        mediump vec3 c = packed(texelFetch(Color, origin(f.color_at) + q, 0).rgb * exposure);
+        now += c;
+        square += c * c;
+        then += textureLod(Past, middle + vec2(AROUND[i]) * one, 0.0).rgb;
     }
     now *= 0.2;
-    mediump float spread = sqrt(max(square * 0.2 - now * now, 0.0));
-    mediump float change = clamp((abs(now - then * 0.2) - spread * 0.7 - 0.03) * 25.0, 0.0, 1.0);
-    trust *= 1.0 - 0.5 * change;
+    mediump vec3 spread = sqrt(max(square * 0.2 - now * now, 0.0));
+    mediump vec3 change = abs(now - then * 0.2) - spread * 0.7;
+    trust *= 1.0 - 0.5 * clamp((max(change.r, max(change.g, change.b)) - 0.03) * 25.0, 0.0, 1.0);
     track = vec4(motion, near, trust);
 }
