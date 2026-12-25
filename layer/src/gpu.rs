@@ -298,40 +298,59 @@ impl Layout {
     }
 }
 
-/// The name of a shader's entry point, which SPIR-V keeps in an OpEntryPoint instruction.
-fn entry_point(code: &[u32]) -> Option<CString> {
-    let mut at = 5;
-    loop {
-        let word = *code.get(at)?;
-        let (length, op) = ((word >> 16) as usize, word & 0xffff);
-        if op == 15 {
-            let name: Vec<u8> = code.get(at + 3..at + length)?.iter().flat_map(|w| w.to_le_bytes()).take_while(|b| *b != 0).collect();
-            return CString::new(name).ok();
+/// What SPIR-V says about a shader.
+#[derive(Debug, PartialEq)]
+struct About {
+    /// The name of its entry point.
+    name: CString,
+    /// How many pixels wide and high a compute shader's groups are.
+    group: (u32, u32),
+}
+
+impl About {
+    fn read(code: &[u32]) -> Option<Self> {
+        const ENTRY_POINT: u32 = 15;
+        const EXECUTION_MODE: u32 = 16;
+        const FUNCTION: u32 = 54;
+        const LOCAL_SIZE: u32 = 17;
+        let (mut name, mut group, mut at) = (None, (1, 1), 5);
+        while let Some(word) = code.get(at) {
+            let (length, op) = ((word >> 16) as usize, word & 0xffff);
+            let rest = code.get(at + 1..at + length)?;
+            match (op, rest) {
+                (ENTRY_POINT, [_, _, text @ ..]) => name = CString::new(text.iter().flat_map(|w| w.to_le_bytes()).take_while(|b| *b != 0).collect::<Vec<_>>()).ok(),
+                (EXECUTION_MODE, [_, LOCAL_SIZE, w, h, _]) => group = (*w, *h),
+                // all of this comes before the code
+                (FUNCTION, _) => break,
+                _ => {}
+            }
+            at += length;
         }
-        at += length.max(1);
+        Some(Self { name: name?, group })
     }
 }
 
-/// A shader from a file, and the name of its entry point.
-fn shader(gpu: &Arc<Gpu>, file: &Path) -> Option<(Shader, CString)> {
+/// A shader from a file.
+fn shader(gpu: &Arc<Gpu>, file: &Path) -> Option<(Shader, About)> {
     let code = ash::util::read_spv(&mut std::fs::File::open(file).ok()?).ok()?;
     let info = vk::ShaderModuleCreateInfo::default().code(&code);
-    Some((Shader { raw: unsafe { gpu.dev.create_shader_module(&info, None) }.ok()?, gpu: gpu.clone() }, entry_point(&code)?))
+    Some((Shader { raw: unsafe { gpu.dev.create_shader_module(&info, None) }.ok()?, gpu: gpu.clone() }, About::read(&code)?))
 }
 
 /// One compute shader and what it takes to run it.
 pub struct Pass {
     pipeline: Pipeline,
     pub layout: Arc<Layout>,
+    group: (u32, u32),
 }
 
 impl Pass {
     pub fn with(gpu: &Arc<Gpu>, file: &Path, layout: &Arc<Layout>) -> Option<Self> {
-        let (shader, name) = shader(gpu, file)?;
+        let (shader, About { name, group }) = shader(gpu, file)?;
         let stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(shader.raw).name(&name);
         let info = vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout.raw.raw);
         let made = unsafe { gpu.dev.create_compute_pipelines(vk::PipelineCache::null(), &[info], None) };
-        Some(Self { pipeline: Pipeline { raw: *made.ok()?.first()?, gpu: gpu.clone() }, layout: layout.clone() })
+        Some(Self { pipeline: Pipeline { raw: *made.ok()?.first()?, gpu: gpu.clone() }, layout: layout.clone(), group })
     }
 
     /// `bindings` are the shader's bindings 0, 1, 2 and so on.
@@ -360,7 +379,7 @@ impl Drawing {
         let bindings: Vec<_> = (0..textures).map(|i| binding(i, TEXTURE).stage_flags(DRAWS)).collect();
         let layout = Layout::for_stages(gpu, DRAWS, &bindings, push)?;
         let (whole, pixel) = (shader(gpu, whole)?, shader(gpu, pixel)?);
-        let stage = |(shader, name): &(Shader, CString), stage| vk::PipelineShaderStageCreateInfo { stage, module: shader.raw, p_name: name.as_ptr(), ..Default::default() };
+        let stage = |(shader, about): &(Shader, About), stage| vk::PipelineShaderStageCreateInfo { stage, module: shader.raw, p_name: about.name.as_ptr(), ..Default::default() };
         let stages = [stage(&whole, vk::ShaderStageFlags::VERTEX), stage(&pixel, vk::ShaderStageFlags::FRAGMENT)];
         let vertices = vk::PipelineVertexInputStateCreateInfo::default();
         let triangles = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
@@ -617,9 +636,9 @@ impl Commands<'_> {
         }
     }
 
-    /// Runs a pass over `w` x `h` pixels, in groups of 8 x 8.
+    /// Runs a pass over `w` x `h` pixels.
     pub fn run(&self, pass: &Pass, set: vk::DescriptorSet, push: &[u8], w: u32, h: u32) {
-        self.dispatch(pass, set, push, w.div_ceil(8), h.div_ceil(8));
+        self.dispatch(pass, set, push, w.div_ceil(pass.group.0), h.div_ceil(pass.group.1));
     }
 
     /// Draws over a part of an image, which has to be ready for that (`Use::DRAW`).
@@ -767,5 +786,22 @@ impl Timer {
         if let Some(pool) = &self.pool {
             unsafe { cmd.gpu.dev.cmd_write_timestamp(cmd.raw, stage, pool.raw, self.now as u32 * Self::PER_SLOT + which) }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_our_shaders() {
+        let about = |file: &str| {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets").join(file);
+            About::read(&ash::util::read_spv(&mut std::fs::File::open(path).unwrap()).unwrap()).unwrap()
+        };
+        assert_eq!(about("fsr3_prepare.spv"), About { name: c"main".into(), group: (8, 8) });
+        assert_eq!(about("fsr3_accumulate.spv").group, (16, 8));
+        assert_eq!(about("steamling_build.spv").name.as_c_str(), c"main");
+        assert_eq!(About::read(&[0x0723_0203, 0, 0, 0, 0, 9 << 16 | 15]), None);
     }
 }

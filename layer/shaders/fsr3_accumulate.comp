@@ -3,11 +3,12 @@
 // Combines jitter-aware Lanczos-2 reconstruction over 100% native rw x rh color,
 // 5-tap Catmull-Rom bicubic history reprojection, YCoCg variance-guided AABB clipping
 // (Salvi/AMD FSR 3.1), and motion/disocclusion-aware adaptive temporal accumulation.
-layout(local_size_x = 8, local_size_y = 8) in;
+// Adreno does half precision (mediump) twice as fast, but only in groups of 128 pixels.
+layout(local_size_x = 16, local_size_y = 8) in;
 
 layout(set = 0, binding = 0) uniform sampler2D u_color;      // native rw x rh game color
 layout(set = 0, binding = 1) uniform sampler2D u_dilated_mv; // rw x rh RG16F dilated UV velocity
-layout(set = 0, binding = 2) uniform sampler2D u_lock_mask;  // rw x rh RGBA16F disocclusion/luma
+layout(set = 0, binding = 2) uniform mediump sampler2D u_lock_mask;  // rw x rh RGBA16F disocclusion/luma
 layout(set = 0, binding = 3) uniform sampler2D u_hist_prev;  // ow x oh RGBA16F previous frame (LINEAR)
 layout(set = 0, binding = 4, rgba16f) writeonly uniform image2D u_hist_cur;
 layout(set = 0, binding = 5) uniform sampler2D u_exposure;   // optional 1x1 ExposureTexture
@@ -45,64 +46,47 @@ float getExposure() {
     return clamp(e, 1e-4, 1e4);
 }
 
-vec3 safeColor(vec3 c) {
-    if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
-    return clamp(c, vec3(0.0), vec3(64000.0));
-}
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
-const float PI = 3.14159265359;
-
-float luma(vec3 c) {
-    return dot(max(c, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
-}
-
-// Karis/Reinhard reversible perceptual compression for artifact-free HDR temporal blending
-vec3 tonemap(vec3 c) {
-    c = max(c, vec3(0.0));
-    return c / (1.0 + luma(c));
-}
+// Karis/Reinhard reversible perceptual compression for artifact-free HDR temporal blending. What
+// comes out is small enough for half precision.
+mediump vec3 tonemap(vec3 c) { return c / (1.0 + luma(c)); }
 
 vec3 untonemap(vec3 c) {
     c = clamp(c, vec3(0.0), vec3(0.9995));
     return c / max(1.0 - luma(c), 1e-4);
 }
 
-vec3 rgbToYCoCg(vec3 c) {
-    float co = c.r - c.b;
-    float t  = c.b + co * 0.5;
-    float cg = c.g - t;
-    float y  = t + cg * 0.5;
-    return vec3(y, co, cg);
+mediump vec3 rgbToYCoCg(mediump vec3 c) {
+    mediump float co = c.r - c.b;
+    mediump float t  = c.b + co * 0.5;
+    mediump float cg = c.g - t;
+    return vec3(t + cg * 0.5, co, cg);
 }
 
 vec3 yCoCgToRgb(vec3 ycc) {
     float t = ycc.x - ycc.z * 0.5;
     float g = ycc.z + t;
     float b = t - ycc.y * 0.5;
-    float r = b + ycc.y;
-    return max(vec3(r, g, b), vec3(0.0));
+    return max(vec3(b + ycc.y, g, b), vec3(0.0));
 }
 
 // Clip ray from history -> current onto YCoCg AABB (crisper than simple clamp, eliminates ghost trails)
-vec3 clipAABB(vec3 aabb_min, vec3 aabb_max, vec3 cur, vec3 hist) {
-    vec3 center = 0.5 * (aabb_max + aabb_min);
-    vec3 half_ext = 0.5 * (aabb_max - aabb_min) + vec3(1e-5);
-    vec3 offset = hist - center;
-    vec3 v_unit = offset / half_ext;
-    vec3 a_unit = abs(v_unit);
-    float ma = max(a_unit.x, max(a_unit.y, a_unit.z));
-    if (ma > 1.0) {
-        return center + offset / ma;
-    }
-    return hist;
+mediump vec3 clipAABB(mediump vec3 aabb_min, mediump vec3 aabb_max, mediump vec3 hist) {
+    mediump vec3 center = 0.5 * (aabb_max + aabb_min);
+    mediump vec3 half_ext = 0.5 * (aabb_max - aabb_min) + vec3(1e-3);
+    mediump vec3 offset = hist - center;
+    mediump vec3 a_unit = abs(offset / half_ext);
+    mediump float ma = max(a_unit.x, max(a_unit.y, a_unit.z));
+    return ma > 1.0 ? center + offset / ma : hist;
 }
 
-float lanczos2(float x) {
-    x = abs(x);
-    if (x < 1e-4) return 1.0;
-    if (x >= 2.0) return 0.0;
-    float px = PI * x;
-    return (sin(px) / px) * (sin(px * 0.5) / (px * 0.5));
+// AMD's approximation of Lanczos-2, from the squares of three distances.
+mediump vec3 lanczos2(mediump vec3 x2) {
+    x2 = min(x2, vec3(4.0));
+    mediump vec3 a = 0.4 * x2 - 1.0;
+    mediump vec3 b = 0.25 * x2 - 1.0;
+    return (1.5625 * a * a - 0.5625) * (b * b);
 }
 
 // Fast 5-tap Catmull-Rom bicubic history fetch (Jorge Jimenez / AMD FSR 3.1 style)
@@ -136,10 +120,11 @@ vec4 sampleHistoryCatmullRom(vec2 uv, vec2 tex_size) {
     float cw4 = w12.x * w3.y;
     float wsum = cw0 + cw1 + cw2 + cw3 + cw4;
 
-    vec4 res = (s0 * cw0 + s1 * cw1 + s2 * cw2 + s3 * cw3 + s4 * cw4) / max(wsum, 1e-5);
-    res.rgb = max(res.rgb, vec3(0.0));
-    return res;
+    return (s0 * cw0 + s1 * cw1 + s2 * cw2 + s3 * cw3 + s4 * cw4) / max(wsum, 1e-5);
 }
+
+// The middle one comes first.
+const ivec2 AROUND[9] = ivec2[9](ivec2(0, 0), ivec2(-1, -1), ivec2(0, -1), ivec2(1, -1), ivec2(-1, 0), ivec2(1, 0), ivec2(-1, 1), ivec2(0, 1), ivec2(1, 1));
 
 void main() {
     uvec2 tid = gl_GlobalInvocationID.xy;
@@ -162,106 +147,100 @@ void main() {
     // Fetch dilated MV and disocclusion mask at nearest native pixel
     ivec2 mv_p = clamp(lr_c, ivec2(0), r_lim);
     vec2 vel = texelFetch(u_dilated_mv, mv_p, 0).xy;
-    vec4 lock_info = texelFetch(u_lock_mask, mv_p, 0);
-    float disocc = lock_info.g;
-    float vel_norm = lock_info.a;
+    mediump vec4 lock_info = texelFetch(u_lock_mask, mv_p, 0);
+    mediump float disocc = lock_info.g;
+    mediump float vel_norm = lock_info.a;
 
-    // 3x3 Lanczos-2 upsampling + YCoCg statistical moments (m1, m2) + min/max
-    vec3 lanc_sum = vec3(0.0);
-    float lanc_wsum = 0.0;
-    float center_prox = 0.0;
+    // 3x3 Lanczos-2 upsampling + YCoCg statistical moments (m1, m2) + min/max. The sums are of how
+    // much each pixel differs from the middle one, which keeps them exact in half precision.
+    mediump vec2 off = vec2(lr_c) - lr_f;
+    mediump vec3 dx = off.x + vec3(-1.0, 0.0, 1.0);
+    mediump vec3 dy = off.y + vec3(-1.0, 0.0, 1.0);
+    mediump vec3 wx = lanczos2(dx * dx);
+    mediump vec3 wy = lanczos2(dy * dy);
+    mediump float center_prox = clamp(1.0 - length(off), 0.0, 1.0);
 
-    vec3 m1 = vec3(0.0);
-    vec3 m2 = vec3(0.0);
-    vec3 box_min = vec3(1e9);
-    vec3 box_max = vec3(-1e9);
-    vec3 cross_min = vec3(1e9);
-    vec3 cross_max = vec3(-1e9);
+    mediump vec3 middle = vec3(0.0);
+    mediump vec3 lanc_sum = vec3(0.0);
+    mediump float lanc_wsum = 0.0;
+    mediump vec3 m1 = vec3(0.0);
+    mediump vec3 m2 = vec3(0.0);
+    mediump vec3 box_min = vec3(1e4);
+    mediump vec3 box_max = vec3(-1e4);
+    mediump vec3 cross_min = vec3(1e4);
+    mediump vec3 cross_max = vec3(-1e4);
 
-    for (int dy = -1; dy <= 1; ++dy) {
-        for (int dx = -1; dx <= 1; ++dx) {
-            ivec2 pq = clamp(lr_c + ivec2(dx, dy), ivec2(0), r_lim);
-            ivec2 q  = clamp(c_base + pq, ivec2(0), c_max);
-            vec3 raw_c = safeColor(texelFetch(u_color, q, 0).rgb) * eff_expo;
-            vec3 tm = tonemap(raw_c);
-            vec3 ycc = rgbToYCoCg(tm);
+    for (int i = 0; i < 9; ++i) {
+        ivec2 q = clamp(c_base + clamp(lr_c + AROUND[i], ivec2(0), r_lim), ivec2(0), c_max);
+        // That also turns what isn't a number into black.
+        vec3 raw_c = clamp(texelFetch(u_color, q, 0).rgb, vec3(0.0), vec3(64000.0)) * eff_expo;
+        mediump vec3 ycc = rgbToYCoCg(tonemap(raw_c));
+        if (i == 0) middle = ycc;
 
-            m1 += ycc;
-            m2 += ycc * ycc;
-            box_min = min(box_min, ycc);
-            box_max = max(box_max, ycc);
-            if (dx == 0 || dy == 0) {
-                cross_min = min(cross_min, ycc);
-                cross_max = max(cross_max, ycc);
-            }
-
-            vec2 d = vec2(lr_c + ivec2(dx, dy)) - lr_f;
-            float w = lanczos2(d.x) * lanczos2(d.y);
-            // Clamp negative Lanczos lobes slightly to avoid ringing on harsh high-contrast UI/edges
-            float w_safe = max(w, -0.06);
-            lanc_sum += tm * w_safe;
-            lanc_wsum += w_safe;
-            if (dx == 0 && dy == 0) {
-                center_prox = clamp(1.0 - length(d), 0.0, 1.0);
-            }
+        box_min = min(box_min, ycc);
+        box_max = max(box_max, ycc);
+        if (AROUND[i].x == 0 || AROUND[i].y == 0) {
+            cross_min = min(cross_min, ycc);
+            cross_max = max(cross_max, ycc);
         }
+        mediump vec3 diff = ycc - middle;
+        m1 += diff;
+        m2 += diff * diff;
+        // Clamp negative Lanczos lobes slightly to avoid ringing on harsh high-contrast UI/edges
+        mediump float w = max(wx[AROUND[i].x + 1] * wy[AROUND[i].y + 1], -0.06);
+        lanc_sum += diff * w;
+        lanc_wsum += w;
     }
 
-    vec3 cur_tm = clamp(lanc_sum / max(lanc_wsum, 1e-5), vec3(0.0), vec3(0.9995));
-    vec3 cur_ycc = rgbToYCoCg(cur_tm);
-
     // Blend 3x3 full neighborhood & 5-tap cross neighborhood (standard FSR/TAA rounded diamond)
-    vec3 min_ycc = 0.5 * (box_min + cross_min);
-    vec3 max_ycc = 0.5 * (box_max + cross_max);
+    mediump vec3 min_ycc = 0.5 * (box_min + cross_min);
+    mediump vec3 max_ycc = 0.5 * (box_max + cross_max);
     // Clamp Lanczos overshoot softly to neighborhood bounds
-    cur_ycc = clamp(cur_ycc, box_min, box_max);
+    mediump vec3 cur_ycc = clamp(middle + lanc_sum / max(lanc_wsum, 1e-3), box_min, box_max);
 
     bool is_reset = (pc.flags & 8u) != 0u;
     vec2 prev_uv = out_uv + vel;
     bool onscreen = prev_uv.x >= 0.0 && prev_uv.x <= 1.0 && prev_uv.y >= 0.0 && prev_uv.y <= 1.0;
 
-    vec3 out_tm;
-    float accum_conf;
+    vec3 out_ycc = cur_ycc;
+    mediump float accum_conf = 1.0 / 16.0;
 
-    if (is_reset || !onscreen) {
-        out_tm = yCoCgToRgb(cur_ycc);
-        accum_conf = 1.0 / 16.0;
-    } else {
+    if (!is_reset && onscreen) {
         vec4 prev_sample = sampleHistoryCatmullRom(prev_uv, out_size);
-        vec3 hist_tm = tonemap(safeColor(prev_sample.rgb) * eff_expo);
-        vec3 hist_ycc = rgbToYCoCg(hist_tm);
+        mediump vec3 hist_ycc = rgbToYCoCg(tonemap(clamp(prev_sample.rgb, vec3(0.0), vec3(64000.0)) * eff_expo));
 
         // Variance-guided YCoCg clipping (tighter on moving/disoccluded edges -> ZERO trails!)
-        vec3 mean = m1 / 9.0;
-        vec3 sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3(0.0)));
-        float gamma = mix(1.20, 0.75, clamp(max(disocc, vel_norm), 0.0, 1.0));
-        vec3 v_min = max(min_ycc, mean - gamma * sigma);
-        vec3 v_max = min(max_ycc, mean + gamma * sigma);
+        m1 *= 1.0 / 9.0;
+        mediump vec3 mean = middle + m1;
+        mediump vec3 sigma = sqrt(max(m2 * (1.0 / 9.0) - m1 * m1, vec3(0.0)));
+        mediump float gamma = mix(1.20, 0.75, clamp(max(disocc, vel_norm), 0.0, 1.0));
         // Ensure valid box around current sample
-        v_min = min(v_min, cur_ycc);
-        v_max = max(v_max, cur_ycc);
+        mediump vec3 v_min = min(max(min_ycc, mean - gamma * sigma), cur_ycc);
+        mediump vec3 v_max = max(min(max_ycc, mean + gamma * sigma), cur_ycc);
 
-        vec3 clipped_hist_ycc = clipAABB(v_min, v_max, cur_ycc, hist_ycc);
+        mediump vec3 clipped = clipAABB(v_min, v_max, hist_ycc);
 
         // Detect how strongly history was clipped (indicates disocclusion behind moving object!)
-        float clip_dist = length(hist_ycc - clipped_hist_ycc);
-        float luma_diff = abs(cur_ycc.x - clipped_hist_ycc.x) / max(cur_ycc.x + clipped_hist_ycc.x, 0.08);
+        mediump float clip_dist = length(hist_ycc - clipped);
+        mediump float luma_diff = abs(cur_ycc.x - clipped.x) / max(cur_ycc.x + clipped.x, 0.08);
 
         // Adaptive temporal blend factor:
         // - Static / subpixel-aligned: converges smoothly (~0.075 - 0.14) for clean AA & detail
         // - Moving / disoccluded / clipped: increases rapidly toward 0.55 - 0.90 to kill trails
-        float prev_conf = clamp(prev_sample.a, 1.0 / 16.0, 1.0);
-        float base_alpha = max(1.0 / (prev_conf * 16.0 + 1.0), 0.075);
+        mediump float prev_conf = clamp(prev_sample.a, 1.0 / 16.0, 1.0);
+        mediump float base_alpha = max(1.0 / (prev_conf * 16.0 + 1.0), 0.075);
         // Slightly favor fresh native pixels when jitter sample lands close to output pixel center
         base_alpha = mix(base_alpha, min(base_alpha * 1.45, 0.25), center_prox);
-        float react = clamp(disocc * 0.75 + clip_dist * 4.5 + luma_diff * 0.25 + vel_norm * 0.18, 0.0, 0.90);
-        float alpha = clamp(max(base_alpha, react), 0.075, 1.0);
+        mediump float react = clamp(disocc * 0.75 + clip_dist * 4.5 + luma_diff * 0.25 + vel_norm * 0.18, 0.0, 0.90);
+        mediump float alpha = clamp(max(base_alpha, react), 0.075, 1.0);
 
-        vec3 blended_ycc = mix(clipped_hist_ycc, cur_ycc, alpha);
-        out_tm = yCoCgToRgb(blended_ycc);
+        // This is what adds up from frame to frame, so it's done in full precision.
+        vec3 from = clipped;
+        float share = alpha;
+        out_ycc = mix(from, out_ycc, share);
         accum_conf = clamp(mix(prev_conf + 1.0 / 16.0, 1.0 / 16.0, react), 1.0 / 16.0, 1.0);
     }
 
-    vec3 out_lin = clamp(untonemap(out_tm) / max(eff_expo, 1e-6), vec3(0.0), vec3(64000.0));
+    vec3 out_lin = clamp(untonemap(yCoCgToRgb(out_ycc)) / max(eff_expo, 1e-6), vec3(0.0), vec3(64000.0));
     imageStore(u_hist_cur, ivec2(tid), vec4(out_lin, accum_conf));
 }

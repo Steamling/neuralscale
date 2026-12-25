@@ -3,34 +3,33 @@
 // Qualcomm Snapdragon Game Super Resolution 2 (SGSR 2) — 3-Pass Compute: Pass 3 (Upscale)
 // Based directly on official quic/snapdragon-gsr sgsr/v2/include/glsl_3_pass_cs/sgsr2_upscale.comp
 // (Copyright (c) 2024, Qualcomm Innovation Center, Inc. SPDX-License-Identifier: BSD-3-Clause)
-float FastLanczos(float base) {
-    float y = base - 1.0;
-    float y2 = y * y;
-    float y_temp = 0.75 * y + y2;
+// Changed to work in half precision (mediump) wherever that's enough. Adreno does that twice as fast,
+// but only in groups of 128 pixels. The history goes in and out in half precision anyway.
+mediump float FastLanczos(mediump float base) {
+    mediump float y = base - 1.0;
+    mediump float y2 = y * y;
+    mediump float y_temp = 0.75 * y + y2;
     return y_temp * y2;
 }
 
-vec3 DecodeColor(uint sample32) {
-    uint x11 = sample32 >> 21u;
-    uint y11 = sample32 & (2047u << 10u);
-    uint z10 = sample32 & 1023u;
-    vec3 samplecolor;
-    samplecolor.x = (float(x11) * (1.0 / 2047.5));
-    samplecolor.y = (float(y11) * (4.76953602e-7)) - 0.5;
-    samplecolor.z = (float(z10) * (1.0 / 1023.5)) - 0.5;
-    return samplecolor;
+mediump vec3 DecodeColor(uint sample32) {
+    mediump uvec3 packed_ycc = uvec3(sample32 >> 21u, (sample32 >> 10u) & 2047u, sample32 & 1023u);
+    return vec3(packed_ycc) * vec3(1.0 / 2047.5, 1.0 / 2047.5, 1.0 / 1023.5) - vec3(0.0, 0.5, 0.5);
 }
 
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(local_size_x = 16, local_size_y = 8, local_size_z = 1) in;
 
 #include "sgsr2.glsl"
 
-layout(set = 0, binding = 1) uniform sampler2D  PrevHistoryOutput;
+layout(set = 0, binding = 1) uniform mediump sampler2D  PrevHistoryOutput;
 layout(set = 0, binding = 2) uniform sampler2D  MotionDepthClipAlphaBuffer;
 layout(set = 0, binding = 3) uniform usampler2D YCoCgColor;
 layout(set = 0, binding = 4, rgba16f) writeonly uniform image2D HistoryOutput;
 layout(set = 0, binding = 5) writeonly uniform image2D SceneColorOutput; // the game's own image if it can be written, in any format
 layout(set = 0, binding = 6) uniform sampler2D  InputExposure;
+
+// The pixels around the middle one, in the order their colors are gathered below.
+const ivec2 AROUND[9] = ivec2[9](ivec2(0, 0), ivec2(1, 1), ivec2(-1, 1), ivec2(0, 1), ivec2(1, 0), ivec2(1, -1), ivec2(-1, 0), ivec2(0, -1), ivec2(-1, -1));
 
 void main() {
     ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
@@ -53,7 +52,7 @@ void main() {
     ivec2 r_lim = ivec2(params.renderSize) - ivec2(1);
     ivec2 InputPos = clamp(ivec2(Jitteruv * InputInfoViewportSize), ivec2(0), r_lim);
 
-    float alphab = texelFetch(MotionDepthClipAlphaBuffer, InputPos, 0).w;
+    mediump float alphab = texelFetch(MotionDepthClipAlphaBuffer, InputPos, 0).w;
     vec3 mda = textureLod(MotionDepthClipAlphaBuffer, roomUV(Jitteruv * InputInfoViewportSize, 0.5), 0.0).xyz;
     vec2 Motion = mda.xy;
 
@@ -61,207 +60,103 @@ void main() {
     bool offscreen = (PrevUV_raw.x < 0.0 || PrevUV_raw.x > 1.0 || PrevUV_raw.y < 0.0 || PrevUV_raw.y > 1.0);
     vec2 PrevUV = clamp(PrevUV_raw, vec2(0.0), vec2(1.0));
 
-    float depthfactor = mda.z;
-    float history_value = fract(alphab);
-    float alphamask = clamp((alphab - history_value) * 0.001, 0.0, 1.0);
+    mediump float depthfactor = mda.z;
+    mediump float history_value = fract(alphab);
+    mediump float alphamask = clamp((alphab - history_value) * 0.001, 0.0, 1.0);
     history_value *= 2.0;
 
-    vec4 History = textureLod(PrevHistoryOutput, PrevUV, 0.0);
-    vec3 HistoryColor = History.xyz;
-    float Historyw = History.w;
-    float Wfactor = max(clamp(abs(Historyw), 0.0, 1.0), alphamask);
+    mediump vec4 History = textureLod(PrevHistoryOutput, PrevUV, 0.0);
+    mediump vec3 HistoryColor = History.xyz;
+    mediump float Wfactor = max(clamp(abs(History.w), 0.0, 1.0), alphamask);
 
     // Upsample and compute variance bounding box (Qualcomm SGSR 2 9-tap FastLanczos on R32UI YCoCg)
-    vec4 Upsampledcw = vec4(0.0);
-    float kernelfactor = clamp(Wfactor + resetF, 0.0, 1.0);
-    float biasmax = Biasmax_viewportXScale - Biasmax_viewportXScale * kernelfactor;
-    float biasmin = max(1.0, 0.3 + 0.3 * biasmax);
-    float biasfactor = max(0.25 * depthfactor, kernelfactor);
-    float kernelbias = mix(biasmax, biasmin, biasfactor);
+    mediump float kernelfactor = clamp(Wfactor + resetF, 0.0, 1.0);
+    mediump float biasmax = Biasmax_viewportXScale - Biasmax_viewportXScale * kernelfactor;
+    mediump float biasmin = max(1.0, 0.3 + 0.3 * biasmax);
+    mediump float biasfactor = max(0.25 * depthfactor, kernelfactor);
+    mediump float kernelbias = 0.5 * mix(biasmax, biasmin, biasfactor);
+    mediump float kernelbias2 = kernelbias * kernelbias;
     float motion_viewport_len = length(Motion * HistoryInfoViewportSize);
-    float curvebias = mix(-2.0, -3.0, clamp(motion_viewport_len * 0.02, 0.0, 1.0));
-
-    vec3 rectboxcenter = vec3(0.0);
-    vec3 rectboxvar = vec3(0.0);
-    float rectboxweight = 0.0;
-    vec2 srcpos = vec2(InputPos) + vec2(0.5) - InputJitter;
-    vec2 srcOutputPos = Hruv * InputInfoViewportSize;
-
-    kernelbias *= 0.5;
-    float kernelbias2 = kernelbias * kernelbias;
-    vec2 srcpos_srcOutputPos = srcpos - srcOutputPos;
+    mediump float curvebias = mix(-2.0, -3.0, clamp(motion_viewport_len * 0.02, 0.0, 1.0));
 
     ivec2 InputPosBtmRight = min(ivec2(1) + InputPos, r_lim);
     vec2 gatherCoord = vec2(InputPos) * params.roomRcp;
     vec2 gatherNext = vec2(InputPosBtmRight) * params.roomRcp;
-    uint btmRight = texelFetch(YCoCgColor, InputPosBtmRight, 0).x;
     uvec4 topleft = textureGather(YCoCgColor, gatherCoord);
     uvec2 topRight = textureGather(YCoCgColor, vec2(gatherNext.x, gatherCoord.y)).yz;
     uvec2 bottomLeft = textureGather(YCoCgColor, vec2(gatherCoord.x, gatherNext.y)).xy;
+    uint colors[9] = uint[9](topleft.y, texelFetch(YCoCgColor, InputPosBtmRight, 0).x, bottomLeft.x, bottomLeft.y, topRight.x, topRight.y, topleft.x, topleft.z, topleft.w);
 
-    vec3 rectboxmin;
-    vec3 rectboxmax;
-    {
-        rectboxmin = DecodeColor(btmRight);
-        vec2 baseoffset = srcpos_srcOutputPos + vec2(1.0, 1.0);
-        float baseoffset_dot = dot(baseoffset, baseoffset);
-        float weight = FastLanczos(clamp(baseoffset_dot * kernelbias2, 0.0, 1.0));
-        Upsampledcw += vec4(rectboxmin * weight, weight);
-        float boxweight = exp(baseoffset_dot * curvebias);
-        rectboxmax = rectboxmin;
-        vec3 wsample = rectboxmin * boxweight;
-        rectboxcenter = wsample;
-        rectboxvar = rectboxmin * wsample;
-        rectboxweight = boxweight;
-    }
-    {
-        vec3 samplecolor = DecodeColor(bottomLeft.x);
-        vec2 baseoffset = srcpos_srcOutputPos + vec2(-1.0, 1.0);
-        float baseoffset_dot = dot(baseoffset, baseoffset);
-        float weight = FastLanczos(clamp(baseoffset_dot * kernelbias2, 0.0, 1.0));
-        Upsampledcw += vec4(samplecolor * weight, weight);
-        float boxweight = exp(baseoffset_dot * curvebias);
+    // Where the pixels are, seen from the one we're making. How much each counts for the box falls off
+    // the same way in both directions, so that takes six powers instead of nine.
+    mediump vec2 middle_at = vec2(InputPos) + vec2(0.5) - InputJitter - Hruv * InputInfoViewportSize;
+    mediump vec3 at_x = middle_at.x + vec3(-1.0, 0.0, 1.0);
+    mediump vec3 at_y = middle_at.y + vec3(-1.0, 0.0, 1.0);
+    at_x *= at_x;
+    at_y *= at_y;
+    mediump vec3 box_x = exp(at_x * curvebias);
+    mediump vec3 box_y = exp(at_y * curvebias);
+
+    // The sums are of how much each color differs from the middle one, which keeps them exact in half
+    // precision.
+    mediump vec3 middle = DecodeColor(colors[0]);
+    mediump vec3 rectboxmin = middle;
+    mediump vec3 rectboxmax = middle;
+    mediump vec4 Upsampledcw = vec4(0.0);
+    mediump vec3 rectboxcenter = vec3(0.0);
+    mediump vec3 rectboxvar = vec3(0.0);
+    mediump float rectboxweight = 0.0;
+    for (int i = 0; i < 9; ++i) {
+        ivec2 o = AROUND[i] + 1;
+        mediump vec3 samplecolor = i == 0 ? middle : DecodeColor(colors[i]);
         rectboxmin = min(rectboxmin, samplecolor);
         rectboxmax = max(rectboxmax, samplecolor);
-        vec3 wsample = samplecolor * boxweight;
+        mediump vec3 diff = samplecolor - middle;
+        mediump float weight = FastLanczos(clamp((at_x[o.x] + at_y[o.y]) * kernelbias2, 0.0, 1.0));
+        Upsampledcw += vec4(diff * weight, weight);
+        mediump float boxweight = box_x[o.x] * box_y[o.y];
+        mediump vec3 wsample = diff * boxweight;
         rectboxcenter += wsample;
-        rectboxvar += samplecolor * wsample;
-        rectboxweight += boxweight;
-    }
-    {
-        vec3 samplecolor = DecodeColor(bottomLeft.y);
-        vec2 baseoffset = srcpos_srcOutputPos + vec2(0.0, 1.0);
-        float baseoffset_dot = dot(baseoffset, baseoffset);
-        float weight = FastLanczos(clamp(baseoffset_dot * kernelbias2, 0.0, 1.0));
-        Upsampledcw += vec4(samplecolor * weight, weight);
-        float boxweight = exp(baseoffset_dot * curvebias);
-        rectboxmin = min(rectboxmin, samplecolor);
-        rectboxmax = max(rectboxmax, samplecolor);
-        vec3 wsample = samplecolor * boxweight;
-        rectboxcenter += wsample;
-        rectboxvar += samplecolor * wsample;
-        rectboxweight += boxweight;
-    }
-    {
-        vec3 samplecolor = DecodeColor(topRight.x);
-        vec2 baseoffset = srcpos_srcOutputPos + vec2(1.0, 0.0);
-        float baseoffset_dot = dot(baseoffset, baseoffset);
-        float weight = FastLanczos(clamp(baseoffset_dot * kernelbias2, 0.0, 1.0));
-        Upsampledcw += vec4(samplecolor * weight, weight);
-        float boxweight = exp(baseoffset_dot * curvebias);
-        rectboxmin = min(rectboxmin, samplecolor);
-        rectboxmax = max(rectboxmax, samplecolor);
-        vec3 wsample = samplecolor * boxweight;
-        rectboxcenter += wsample;
-        rectboxvar += samplecolor * wsample;
-        rectboxweight += boxweight;
-    }
-    {
-        vec3 samplecolor = DecodeColor(topRight.y);
-        vec2 baseoffset = srcpos_srcOutputPos + vec2(1.0, -1.0);
-        float baseoffset_dot = dot(baseoffset, baseoffset);
-        float weight = FastLanczos(clamp(baseoffset_dot * kernelbias2, 0.0, 1.0));
-        Upsampledcw += vec4(samplecolor * weight, weight);
-        float boxweight = exp(baseoffset_dot * curvebias);
-        rectboxmin = min(rectboxmin, samplecolor);
-        rectboxmax = max(rectboxmax, samplecolor);
-        vec3 wsample = samplecolor * boxweight;
-        rectboxcenter += wsample;
-        rectboxvar += samplecolor * wsample;
-        rectboxweight += boxweight;
-    }
-    {
-        vec3 samplecolor = DecodeColor(topleft.x);
-        vec2 baseoffset = srcpos_srcOutputPos + vec2(-1.0, 0.0);
-        float baseoffset_dot = dot(baseoffset, baseoffset);
-        float weight = FastLanczos(clamp(baseoffset_dot * kernelbias2, 0.0, 1.0));
-        Upsampledcw += vec4(samplecolor * weight, weight);
-        float boxweight = exp(baseoffset_dot * curvebias);
-        rectboxmin = min(rectboxmin, samplecolor);
-        rectboxmax = max(rectboxmax, samplecolor);
-        vec3 wsample = samplecolor * boxweight;
-        rectboxcenter += wsample;
-        rectboxvar += samplecolor * wsample;
-        rectboxweight += boxweight;
-    }
-    {
-        vec3 samplecolor = DecodeColor(topleft.y);
-        vec2 baseoffset = srcpos_srcOutputPos;
-        float baseoffset_dot = dot(baseoffset, baseoffset);
-        float weight = FastLanczos(clamp(baseoffset_dot * kernelbias2, 0.0, 1.0));
-        Upsampledcw += vec4(samplecolor * weight, weight);
-        float boxweight = exp(baseoffset_dot * curvebias);
-        rectboxmin = min(rectboxmin, samplecolor);
-        rectboxmax = max(rectboxmax, samplecolor);
-        vec3 wsample = samplecolor * boxweight;
-        rectboxcenter += wsample;
-        rectboxvar += samplecolor * wsample;
-        rectboxweight += boxweight;
-    }
-    {
-        vec3 samplecolor = DecodeColor(topleft.z);
-        vec2 baseoffset = srcpos_srcOutputPos + vec2(0.0, -1.0);
-        float baseoffset_dot = dot(baseoffset, baseoffset);
-        float weight = FastLanczos(clamp(baseoffset_dot * kernelbias2, 0.0, 1.0));
-        Upsampledcw += vec4(samplecolor * weight, weight);
-        float boxweight = exp(baseoffset_dot * curvebias);
-        rectboxmin = min(rectboxmin, samplecolor);
-        rectboxmax = max(rectboxmax, samplecolor);
-        vec3 wsample = samplecolor * boxweight;
-        rectboxcenter += wsample;
-        rectboxvar += samplecolor * wsample;
-        rectboxweight += boxweight;
-    }
-    {
-        vec3 samplecolor = DecodeColor(topleft.w);
-        vec2 baseoffset = srcpos_srcOutputPos + vec2(-1.0, -1.0);
-        float baseoffset_dot = dot(baseoffset, baseoffset);
-        float weight = FastLanczos(clamp(baseoffset_dot * kernelbias2, 0.0, 1.0));
-        Upsampledcw += vec4(samplecolor * weight, weight);
-        float boxweight = exp(baseoffset_dot * curvebias);
-        rectboxmin = min(rectboxmin, samplecolor);
-        rectboxmax = max(rectboxmax, samplecolor);
-        vec3 wsample = samplecolor * boxweight;
-        rectboxcenter += wsample;
-        rectboxvar += samplecolor * wsample;
+        rectboxvar += diff * wsample;
         rectboxweight += boxweight;
     }
 
-    rectboxweight = 1.0 / max(rectboxweight, 1e-6);
+    rectboxweight = 1.0 / max(rectboxweight, 1e-3);
     rectboxcenter *= rectboxweight;
     rectboxvar *= rectboxweight;
     rectboxvar = sqrt(abs(rectboxvar - rectboxcenter * rectboxcenter));
+    rectboxcenter += middle;
 
-    Upsampledcw.xyz = clamp(Upsampledcw.xyz / max(Upsampledcw.w, 1e-5), rectboxmin - vec3(0.05), rectboxmax + vec3(0.05));
+    Upsampledcw.xyz = clamp(middle + Upsampledcw.xyz / max(Upsampledcw.w, 1e-3), rectboxmin - vec3(0.05), rectboxmax + vec3(0.05));
     Upsampledcw.w = Upsampledcw.w * (1.0 / 3.0);
 
-    float tcontribute = history_value * clamp(rectboxvar.x * 10.0, 0.0, 1.0);
-    float OneMinusWfactor = 1.0 - Wfactor;
+    mediump float tcontribute = history_value * clamp(rectboxvar.x * 10.0, 0.0, 1.0);
+    mediump float OneMinusWfactor = 1.0 - Wfactor;
     tcontribute = tcontribute * OneMinusWfactor;
 
-    float baseupdate = OneMinusWfactor - OneMinusWfactor * depthfactor;
-    baseupdate = min(baseupdate, mix(baseupdate, Upsampledcw.w * 10.0, clamp(10.0 * motion_viewport_len, 0.0, 1.0)));
-    baseupdate = min(baseupdate, mix(baseupdate, Upsampledcw.w, clamp(motion_viewport_len * 0.05, 0.0, 1.0)));
-    float basealpha = baseupdate;
+    // From standing still to a tenth of a pixel, and from there to twenty.
+    mediump float moves = clamp(10.0 * motion_viewport_len, 0.0, 1.0);
+    mediump float moves_far = clamp(motion_viewport_len * 0.05, 0.0, 1.0);
+    mediump float baseupdate = OneMinusWfactor - OneMinusWfactor * depthfactor;
+    baseupdate = min(baseupdate, mix(baseupdate, Upsampledcw.w * 10.0, moves));
+    baseupdate = min(baseupdate, mix(baseupdate, Upsampledcw.w, moves_far));
+    mediump float basealpha = baseupdate;
 
-    const float EPSILON = 1.192e-07;
-    float boxscale = max(depthfactor, clamp(motion_viewport_len * 0.05, 0.0, 1.0));
-    float boxsize = mix(scalefactor, 1.0, boxscale);
-    vec3 sboxvar = rectboxvar * boxsize;
-    vec3 boxmin = rectboxcenter - sboxvar;
-    vec3 boxmax = rectboxcenter + sboxvar;
-    rectboxmax = min(rectboxmax, boxmax);
-    rectboxmin = max(rectboxmin, boxmin);
+    mediump float boxscale = max(depthfactor, moves_far);
+    mediump float boxsize = mix(scalefactor, 1.0, boxscale);
+    mediump vec3 sboxvar = rectboxvar * boxsize;
+    rectboxmax = min(rectboxmax, rectboxcenter + sboxvar);
+    rectboxmin = max(rectboxmin, rectboxcenter - sboxvar);
 
-    vec3 clampedcolor = clamp(HistoryColor, rectboxmin, rectboxmax);
-    float lerpcontribution = (any(greaterThan(rectboxmin, HistoryColor)) || any(greaterThan(HistoryColor, rectboxmax))) ? tcontribute : 1.0;
-    lerpcontribution = lerpcontribution - lerpcontribution * sqrt(alphamask);
-    HistoryColor = mix(clampedcolor, HistoryColor, clamp(lerpcontribution, 0.0, 1.0));
-    float basemin = min(basealpha, 0.1);
-    basealpha = mix(basemin, basealpha, clamp(lerpcontribution, 0.0, 1.0));
+    mediump vec3 clampedcolor = clamp(HistoryColor, rectboxmin, rectboxmax);
+    mediump float lerpcontribution = (any(greaterThan(rectboxmin, HistoryColor)) || any(greaterThan(HistoryColor, rectboxmax))) ? tcontribute : 1.0;
+    lerpcontribution = clamp(lerpcontribution - lerpcontribution * sqrt(alphamask), 0.0, 1.0);
+    HistoryColor = mix(clampedcolor, HistoryColor, lerpcontribution);
+    mediump float basemin = min(basealpha, 0.1);
+    basealpha = mix(basemin, basealpha, lerpcontribution);
 
-    float alphasum = max(EPSILON, basealpha + Upsampledcw.w);
-    float alpha = clamp(Upsampledcw.w / alphasum + resetF + (offscreen ? 1.0 : 0.0), 0.0, 1.0);
+    mediump float alphasum = max(1e-4, basealpha + Upsampledcw.w);
+    mediump float alpha = clamp(Upsampledcw.w / alphasum + resetF + (offscreen ? 1.0 : 0.0), 0.0, 1.0);
     Upsampledcw.xyz = mix(HistoryColor, Upsampledcw.xyz, alpha);
 
     imageStore(HistoryOutput, gid, vec4(Upsampledcw.xyz, Wfactor));
@@ -269,7 +164,7 @@ void main() {
     if ((params.flags & 64u) == 0u) return;
 
     // YCoCg -> RGB
-    float x_z = Upsampledcw.x - Upsampledcw.z;
+    mediump float x_z = Upsampledcw.x - Upsampledcw.z;
     vec3 rgb = max(vec3(x_z + Upsampledcw.y, Upsampledcw.x + Upsampledcw.z, x_z - Upsampledcw.y), vec3(0.0));
 
     // Exact inverse of Qualcomm's reversible max-RGB tonemap + exposure undo
