@@ -188,14 +188,14 @@ unsafe extern "system" fn get_physical_device_properties2(physical: vk::Physical
 unsafe extern "system" fn get_physical_device_memory_properties(physical: vk::PhysicalDevice, out: *mut vk::PhysicalDeviceMemoryProperties) {
     if let Some(i) = instance_of(physical) {
         (i.raw.fp_v1_0().get_physical_device_memory_properties)(physical, out);
-        spoof::memory(&mut *out, None);
+        spoof::memory(&mut *out, None, settings::fixed().memory);
     }
 }
 
 unsafe extern "system" fn get_physical_device_memory_properties2(physical: vk::PhysicalDevice, out: *mut vk::PhysicalDeviceMemoryProperties2) {
     if let Some(i) = instance_of(physical) {
         (i.raw.fp_v1_1().get_physical_device_memory_properties2)(physical, out);
-        spoof::memory2(&mut *out);
+        spoof::memory2(&mut *out, settings::fixed().memory);
     }
 }
 

@@ -2,6 +2,7 @@
 //! ones that work as launch options, and Governor can change some of it while the game runs
 //! through a small control file (`governor`).
 
+use crate::spoof::Memory;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -77,6 +78,7 @@ pub struct Fixed {
     pub no_display_mv: bool,
     /// The game gets to see the graphics card there is, not an RTX card.
     pub own_card: bool,
+    pub memory: Memory,
     /// How long the NPU waits for the GPU's part of a frame, and the other way around. The driver
     /// resets a GPU that gets nothing done for half a second, so this has to be a lot shorter,
     /// except to test on a slow computer.
@@ -88,17 +90,21 @@ pub struct Fixed {
 
 pub fn fixed() -> &'static Fixed {
     static FIXED: OnceLock<Fixed> = OnceLock::new();
-    let upscales = std::env::var("NEURALSCALE").map_or(true, |b| !b.trim().eq_ignore_ascii_case("off"));
-    FIXED.get_or_init(|| Fixed {
-        upscales,
-        textures: var("TEXTURES").and_then(|t| Textures::parse(&t)),
-        assets: var("DIR").unwrap_or_else(|| option_env!("NEURALSCALE_DATADIR").unwrap_or("/usr/share/neuralscale").into()).into(),
-        not_hdr: var("COLOR").is_some_and(|c| c == "srgb" || c == "pq"),
-        auto_exposure: on("AUTO_EXPOSURE"),
-        no_display_mv: on("NO_DISPLAY_MV"),
-        own_card: on("OWN_CARD") || !upscales,
-        npu_wait: millis("NPU_WAIT_MS", 250),
-        patience: millis("SET_UP_WAIT_MS", 0),
+    FIXED.get_or_init(|| {
+        let upscales = std::env::var("NEURALSCALE").map_or(true, |b| !b.trim().eq_ignore_ascii_case("off"));
+        let own_card = on("OWN_CARD") || !upscales;
+        Fixed {
+            upscales,
+            textures: var("TEXTURES").and_then(|t| Textures::parse(&t)),
+            assets: var("DIR").unwrap_or_else(|| option_env!("NEURALSCALE_DATADIR").unwrap_or("/usr/share/neuralscale").into()).into(),
+            not_hdr: var("COLOR").is_some_and(|c| c == "srgb" || c == "pq"),
+            auto_exposure: on("AUTO_EXPOSURE"),
+            no_display_mv: on("NO_DISPLAY_MV"),
+            own_card,
+            memory: Memory::wanted(own_card),
+            npu_wait: millis("NPU_WAIT_MS", 250),
+            patience: millis("SET_UP_WAIT_MS", 0),
+        }
     })
 }
 

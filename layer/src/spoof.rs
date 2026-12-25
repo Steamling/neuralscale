@@ -85,16 +85,42 @@ pub unsafe fn properties2(p: &mut vk::PhysicalDeviceProperties2, caller: Caller)
     properties(&mut p.properties);
 }
 
-/// How much memory the user wants the game to think the card has.
-fn memory_wanted() -> Option<u64> { var("VRAM_MB")?.trim().parse::<u64>().ok().filter(|mb| (512..=65536).contains(mb)).map(|mb| mb << 20) }
+/// How much memory the game gets to think the card has.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Memory {
+    /// What there is.
+    Real,
+    /// What an RTX 2060 has, if there's more. A handheld's graphics chip shares the memory with
+    /// everything else, so a game that fills all of it with textures leaves none for itself.
+    AsTheCard,
+    /// What the user said.
+    Exactly(u64),
+}
 
-pub fn memory(p: &mut vk::PhysicalDeviceMemoryProperties, mut budget: Option<&mut vk::PhysicalDeviceMemoryBudgetPropertiesEXT>) {
-    let Some(wanted) = memory_wanted() else { return };
+impl Memory {
+    pub fn wanted(own_card: bool) -> Self {
+        let said = var("VRAM_MB").and_then(|v| v.trim().parse::<u64>().ok()).filter(|mb| (512..=65536).contains(mb));
+        said.map_or(if own_card { Self::Real } else { Self::AsTheCard }, |mb| Self::Exactly(mb << 20))
+    }
+
+    fn of(self, real: u64) -> u64 {
+        const RTX_2060_HAS: u64 = 6 << 30;
+        match self {
+            Self::Real => real,
+            Self::AsTheCard => real.min(RTX_2060_HAS),
+            Self::Exactly(size) => size,
+        }
+    }
+}
+
+pub fn memory(p: &mut vk::PhysicalDeviceMemoryProperties, mut budget: Option<&mut vk::PhysicalDeviceMemoryBudgetPropertiesEXT>, how: Memory) {
     for (i, heap) in p.memory_heaps.iter_mut().enumerate().take(p.memory_heap_count as usize) {
-        if heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL) {
+        let wanted = how.of(heap.size);
+        if heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL) && wanted != heap.size {
             heap.size = wanted;
             if let Some(b) = &mut budget {
-                b.heap_budget[i] = wanted;
+                // what other programs use leaves that much less for the game, on any card
+                b.heap_budget[i] = if matches!(how, Memory::Exactly(_)) { wanted } else { b.heap_budget[i].min(wanted) };
                 if b.heap_usage[i] > wanted {
                     b.heap_usage[i] = wanted / 2;
                 }
@@ -103,7 +129,7 @@ pub fn memory(p: &mut vk::PhysicalDeviceMemoryProperties, mut budget: Option<&mu
     }
 }
 
-pub unsafe fn memory2(p: &mut vk::PhysicalDeviceMemoryProperties2) {
+pub unsafe fn memory2(p: &mut vk::PhysicalDeviceMemoryProperties2, how: Memory) {
     let mut next = p.p_next.cast::<vk::BaseOutStructure>();
     let mut budget = None;
     while let Some(s) = next.as_ref() {
@@ -112,7 +138,7 @@ pub unsafe fn memory2(p: &mut vk::PhysicalDeviceMemoryProperties2) {
         }
         next = s.p_next;
     }
-    memory(&mut p.memory_properties, budget);
+    memory(&mut p.memory_properties, budget, how);
 }
 
 /// Extensions DLSS looks for. The driver doesn't have them, so they never reach it.
@@ -180,6 +206,28 @@ mod tests {
         assert_eq!(told(Caller::Vkd3d, true, false), (0x5143, 26, turnip, turnip));
         // vkd3d looks for the card DXVK named
         assert_eq!(told(Caller::Vkd3d, false, false), (NVIDIA, DRIVER_VERSION, turnip, turnip));
+    }
+
+    #[test]
+    fn memory_as_an_rtx_2060_has_it() {
+        const GB: u64 = 1 << 30;
+        // how big a heap looks, and what's left of its budget
+        let told = |real: u64, left: u64, how| {
+            let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
+            (budget.heap_budget[0], budget.heap_budget[1]) = (left, 99);
+            let mut p = vk::PhysicalDeviceMemoryProperties2 { p_next: (&raw mut budget).cast(), ..Default::default() };
+            p.memory_properties.memory_heap_count = 2;
+            p.memory_properties.memory_heaps[0] = vk::MemoryHeap { size: real, flags: vk::MemoryHeapFlags::DEVICE_LOCAL };
+            p.memory_properties.memory_heaps[1] = vk::MemoryHeap { size: 100 * GB, flags: vk::MemoryHeapFlags::empty() };
+            unsafe { memory2(&mut p, how) };
+            assert_eq!((p.memory_properties.memory_heaps[1].size, budget.heap_budget[1]), (100 * GB, 99));
+            (p.memory_properties.memory_heaps[0].size / GB, budget.heap_budget[0] / GB)
+        };
+        assert_eq!(told(9 * GB, 7 * GB, Memory::AsTheCard), (6, 6));
+        assert_eq!(told(9 * GB, 5 * GB, Memory::AsTheCard), (6, 5));
+        assert_eq!(told(5 * GB, 4 * GB, Memory::AsTheCard), (5, 4));
+        assert_eq!(told(9 * GB, 7 * GB, Memory::Real), (9, 7));
+        assert_eq!(told(9 * GB, 3 * GB, Memory::Exactly(4 * GB)), (4, 4));
     }
 
     #[test]
