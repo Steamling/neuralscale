@@ -402,25 +402,37 @@ impl Device {
 
     fn unmapped(&self, memory: vk::DeviceMemory) { lock(&self.mailboxes).iter_mut().filter(|b| b.memory == memory).for_each(|b| b.at = 0) }
 
+    /// The frame in the mailbox behind a buffer, if there's a mailbox. The rest of the game doesn't
+    /// have to wait to map its memory while we're at work on it.
+    fn letter(&self, buffer: vk::Buffer, seq: u64) -> Option<Option<Frame>> {
+        lock(&self.mailboxes).iter().find(|b| b.buffer == buffer).and_then(Candidate::mailbox).map(|m| m.frame(seq))
+    }
+
+    fn reply(&self, buffer: vk::Buffer, seq: u64, drawn: bool) {
+        if let Some(mailbox) = lock(&self.mailboxes).iter().find(|b| b.buffer == buffer).and_then(Candidate::mailbox) {
+            mailbox.answer(seq, drawn);
+        }
+    }
+
     /// False if it isn't a bridge DLL ringing after all.
     fn answer(&self, commands: vk::CommandBuffer, buffer: vk::Buffer, ring: Ring, seq: u64) -> bool {
-        let mailboxes = lock(&self.mailboxes);
-        let Some(mailbox) = mailboxes.iter().find(|b| b.buffer == buffer).and_then(Candidate::mailbox) else { return false };
+        let Some(letter) = self.letter(buffer, seq) else { return false };
         let mut work = lock(&self.work);
         let Some(work) = work.as_mut() else { return false };
         let live = work.governor.settings();
-        match (ring, mailbox.frame(seq)) {
+        let drawn = match (ring, letter) {
             (Ring::Hello, _) => {
                 say!(INFO, "a bridge DLL is here, and gets {}", live.backend.name());
-                mailbox.answer(seq, false);
+                false
             }
             (Ring::Frame, Some(mut frame)) => {
                 let done = self.upscale(work, commands, &mut frame, &live);
-                mailbox.answer(seq, done.active);
                 work.show(&live, &frame, &done);
+                done.active
             }
             (Ring::Frame, None) => return false,
-        }
+        };
+        self.reply(buffer, seq, drawn);
         true
     }
 
