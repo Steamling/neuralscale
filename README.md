@@ -100,6 +100,7 @@ Set these in the environment of the game. On Steamling, Governor does it for you
 | `NEURALSCALE_POWER` | `turbo` or `burst`: keeps the NPU fast instead of saving power |
 | `NEURALSCALE_CTRL_FILE` | A file to change `backend`, `sharpness` and `enabled` while the game runs |
 | `NEURALSCALE_STATUS_FILE` | A file to write what's going on to |
+| `NEURALSCALE_TRIAL_FILE` | A file to delete once the game has run for a while, so a launcher can tell a game that never starts |
 | `NEURALSCALE_LOG` | How much to say: `0` errors, `1` warnings, `2` everything |
 
 ## Tests
