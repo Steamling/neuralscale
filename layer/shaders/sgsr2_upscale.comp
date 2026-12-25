@@ -17,6 +17,9 @@ mediump vec3 DecodeColor(uint sample32) {
     return vec3(packed_ycc) * vec3(1.0 / 2047.5, 1.0 / 2047.5, 1.0 / 1023.5) - vec3(0.0, 0.5, 0.5);
 }
 
+// The most a color has of red, green or blue.
+mediump float peak(mediump vec3 c) { return max(c.x - c.z + abs(c.y), c.x + c.z); }
+
 layout(local_size_x = 16, local_size_y = 8, local_size_z = 1) in;
 
 #include "sgsr2.glsl"
@@ -128,6 +131,13 @@ void main() {
     rectboxcenter += middle;
 
     Upsampledcw.xyz = clamp(middle + Upsampledcw.xyz / max(Upsampledcw.w, 1e-3), rectboxmin - vec3(0.05), rectboxmax + vec3(0.05));
+    if (resetF > 0.0) {
+        // With no history to hold it back, the kernel overshoots next to bright things. A little too much
+        // here is thousands of times too much once the tonemap is undone.
+        mediump float brightest = 0.0;
+        for (int i = 0; i < 9; ++i) brightest = max(brightest, peak(DecodeColor(colors[i])));
+        Upsampledcw.xyz *= min(brightest / max(peak(Upsampledcw.xyz), 1e-3), 1.0);
+    }
     Upsampledcw.w = Upsampledcw.w * (1.0 / 3.0);
 
     mediump float tcontribute = history_value * clamp(rectboxvar.x * 10.0, 0.0, 1.0);
