@@ -67,7 +67,7 @@ const STREET: Scenario = Scenario { render: [480, 270], output: [960, 540], flag
 
 const LARGE_MOTION: u32 = flag::HDR | flag::DISPLAY_RES_MV | flag::MV_JITTERED | flag::AUTO_EXPOSURE;
 
-pub const SCENARIOS: [Scenario; 21] = [
+pub const SCENARIOS: [Scenario; 22] = [
     Scenario { name: "perf", flags: flag::HDR | flag::DEPTH_INVERTED, quality: quality::PERFORMANCE, sharpness: 0.4, ..PLAIN },
     Scenario { name: "quality", render: [426, 240], color: SCREEN, flags: flag::SHARPEN, api: api::DLSS_DX12, quality: quality::QUALITY, sharpness: 0.8, mv_scale: [-1.0, 1.0], ..PLAIN },
     Scenario {
@@ -133,6 +133,7 @@ pub const SCENARIOS: [Scenario; 21] = [
     Scenario { name: "stroll", place: Place::Street(1.37), ..STREET },
     Scenario { name: "run", place: Place::Street(13.3), ..STREET },
     Scenario { name: "strolljittered", flags: flag::HDR | flag::DEPTH_INVERTED | flag::MV_JITTERED, place: Place::Street(1.37), ..STREET },
+    Scenario { name: "strolllarge", flags: flag::HDR | flag::DEPTH_INVERTED | flag::DISPLAY_RES_MV, place: Place::Street(1.37), ..STREET },
     Scenario { name: "strollquality", render: [640, 360], quality: quality::QUALITY, place: Place::Street(1.37), ..STREET },
     Scenario { name: "dynamic", render: [640, 360], quality: quality::QUALITY, place: Place::Street(1.37), dynamic: true, ..STREET },
     Scenario { name: "strollultra", render: [320, 180], quality: quality::ULTRA_PERFORMANCE, place: Place::Street(1.37), ..STREET },
@@ -146,7 +147,8 @@ impl Scenario {
 
     pub fn output_drawable(&self) -> bool { self.place != Place::Pattern || self.mask }
 
-    pub fn motion_with_depth(&self) -> bool { self.place != Place::Pattern }
+    /// A game draws its motion vectors along with the rest, unless they're as big as the output.
+    pub fn motion_with_depth(&self) -> bool { self.place != Place::Pattern && self.flags & flag::DISPLAY_RES_MV == 0 }
 
     pub fn motion_size(&self) -> [u32; 2] { if self.flags & flag::DISPLAY_RES_MV != 0 { self.output } else { self.render } }
 
