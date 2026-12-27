@@ -5,8 +5,8 @@
 //!
 //! The network runs on the GPU in `fsr4_lite`, or on the NPU in `fsr4_npu`.
 
-use crate::gpu::{Commands, Gpu, Image, Rect, Timer, Use, Views};
-use crate::inputs::{pre_exposure, Done, Inputs, Job, Reason, Steady, Targets};
+use crate::gpu::{self, bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Old, Pass, Rect, Sampler, Timer, Use, Views, SLOTS, STORAGE, TEXTURE};
+use crate::inputs::{pre_exposure, room, Done, Inputs, Job, Motion, Reason, Steady, Targets};
 use neuralscale_proto::flag;
 use crate::upscaler::Engine;
 use ash::vk;
@@ -54,7 +54,62 @@ pub struct Meter {
     pad: f32,
 }
 
-const _: () = assert!(size_of::<Settings>() == 104 && size_of::<Meter>() == 32);
+/// What the shader that gets the motion vectors ready needs to know.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Turn {
+    scale: [f32; 2],
+    shift: [f32; 2],
+    render: [u32; 2],
+    size: [u32; 2],
+    at: u32,
+}
+
+const _: () = assert!(size_of::<Settings>() == 104 && size_of::<Meter>() == 32 && size_of::<Turn>() == 36);
+
+/// The network takes a motion vector for each pixel of the render, from the corner of the image,
+/// and can't take the camera jitter out of them. Most games give it just that. For the others,
+/// these are made ready first.
+struct Vectors {
+    pass: Pass,
+    _pool: DescriptorPool,
+    sets: Vec<vk::DescriptorSet>,
+    exact: Sampler,
+    ready: Option<Image>,
+    old: Old<Image>,
+}
+
+impl Vectors {
+    fn new(gpu: &Arc<Gpu>, assets: &Path) -> Option<Self> {
+        let pass = Pass::new(gpu, &assets.join("fsr4_motion.spv"), &[TEXTURE, STORAGE], size_of::<Turn>())?;
+        let (pool, sets) = descriptor_sets(gpu, SLOTS as u32, &[(TEXTURE, SLOTS as u32), (STORAGE, SLOTS as u32)], &[pass.set(); SLOTS])?;
+        Some(Self { pass, _pool: pool, sets, exact: gpu::sampler(gpu, vk::Filter::NEAREST)?, ready: None, old: Old::default() })
+    }
+
+    /// Whether the game's own will do.
+    fn needed(job: &Job, read: &Motion) -> bool { job.flag(flag::DISPLAY_RES_MV) || read.jitter_cancel != [0.0; 2] || job.frame.motion.origin() != 0 }
+
+    /// This frame's, in an image of ours. `frame` counts up.
+    fn make(&mut self, gpu: &Arc<Gpu>, cmd: &Commands, game: vk::ImageView, job: &Job, read: &Motion, frame: u64) -> Option<vk::ImageView> {
+        let render = job.render;
+        self.old.tidy(frame);
+        let size = room(self.ready.as_ref(), render);
+        if self.ready.as_ref().map(Image::size) != Some(size) {
+            let new = Image::new(gpu, size.0, size.1, vk::Format::R16G16_SFLOAT, vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::STORAGE)?;
+            self.old.keep(frame, self.ready.replace(new));
+        }
+        let ready = self.ready.as_mut()?;
+        let set = self.sets[frame as usize % SLOTS];
+        bind(gpu, &[(set, 0, Bind::Texture(self.exact.raw, game)), (set, 1, Bind::Storage(ready.view()))]);
+        let given = if job.flag(flag::DISPLAY_RES_MV) { (job.out_w, job.out_h) } else { render };
+        let turn = Turn { scale: read.scale, shift: read.jitter_cancel, render: render.into(), size: given.into(), at: job.frame.motion.origin() };
+        cmd.write_next(ready, Use::READ);
+        cmd.run(&self.pass, set, bytes(&turn), render.0, render.1);
+        cmd.change(ready.raw(), Use::WRITE, Use::READ);
+        ready.ready = true;
+        Some(ready.view())
+    }
+}
 
 /// The images the network works with. They stay in the general layout.
 pub struct Images {
@@ -150,6 +205,7 @@ pub struct Fsr4<N> {
     targets: Targets,
     steady: Steady,
     network: N,
+    vectors: Vectors,
     /// The images have been cleared and the network prepared.
     started: bool,
     reset: bool,
@@ -164,12 +220,14 @@ impl<N: Network> Engine for Fsr4<N> {
     fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason> {
         let network = N::new(gpu, assets)?;
         let images = Images::new(gpu).ok_or_else(|| format!("{}_img_alloc", N::TAG))?;
+        let vectors = Vectors::new(gpu, assets).ok_or("missing_fsr4_motion_shader")?;
         Ok(Self {
             timer: Timer::new(gpu),
             images,
             targets: Targets::written(),
             steady: Steady::default(),
             network,
+            vectors,
             started: false,
             reset: true,
             exposed: false,
@@ -191,7 +249,7 @@ impl<N: Network> Engine for Fsr4<N> {
             return Err(format!("{}_res_unsupported", N::TAG).into());
         }
         // these shaders always start at a corner
-        if [&job.frame.color, &job.frame.depth, &job.frame.motion].iter().any(|i| i.origin() != 0) {
+        if [&job.frame.color, &job.frame.depth].iter().any(|i| i.origin() != 0) {
             return Err(format!("{}_offset_unsupported", N::TAG).into());
         }
         let inputs = Inputs::new(&self.gpu, views, job, false);
@@ -214,8 +272,15 @@ impl<N: Network> Engine for Fsr4<N> {
         inputs.take(&cmd);
         self.targets.open(&cmd, job, &target);
         let measure = self.expose(&cmd, job, reset);
+        let read = self.steady.motion(job, render, reset);
+        let made = Vectors::needed(job, &read).then(|| self.vectors.make(&self.gpu, &cmd, *motion, job, &read, self.frames)).flatten();
+        // already a part of the picture, without the jitter
+        let (motion, read) = match made {
+            Some(ours) => (ours, Motion { scale: [1.0; 2], jitter_cancel: [0.0; 2] }),
+            None => (*motion, read),
+        };
 
-        let shot = self.shot(job, (Color { view: *color, image: job.color.image, format: job.color.format }, *depth, *motion, target.view), render, reset, measure);
+        let shot = self.shot(job, (Color { view: *color, image: job.color.image, format: job.color.format }, *depth, motion, target.view), render, reset, measure, read);
         cmd.wait(Use::game_wrote(vk::ImageLayout::GENERAL), Use::SHADER);
         let how = self.network.run(&cmd, &mut self.timer, &self.images, &shot);
 
@@ -260,12 +325,11 @@ impl<N: Network> Fsr4<N> {
         measure
     }
 
-    fn shot(&mut self, job: &Job, views: (Color, vk::ImageView, vk::ImageView, vk::ImageView), render: (u32, u32), reset: bool, measure: bool) -> Shot {
+    fn shot(&mut self, job: &Job, views: (Color, vk::ImageView, vk::ImageView, vk::ImageView), render: (u32, u32), reset: bool, measure: bool, read: Motion) -> Shot {
         let (color, depth, motion, out) = views;
         let (w, h) = (OUT_W as f32, OUT_H as f32);
         let (rw, rh) = (render.0 as f32, render.1 as f32);
         let scale = [w / rw, h / rh];
-        let read = self.steady.motion(job, render, reset);
         let exposure = pre_exposure(job.frame).unwrap_or(1.0);
         let last_exposure = std::mem::replace(&mut self.last_exposure, exposure);
         Shot {

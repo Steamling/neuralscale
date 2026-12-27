@@ -1,0 +1,32 @@
+#version 450
+// The game's motion vectors, the way FSR 4.1 Lite can read them. It takes one for each pixel of the
+// render, from the corner of the image, and has no way to take the camera jitter out of them. So
+// here every pixel of the render gets the one that goes with it, as a part of the picture, with the
+// jitter already gone.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D Motion;
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2D Ready;
+
+layout(push_constant, std430) uniform Turn {
+    // From the game's numbers to a part of the picture.
+    vec2 scale;
+    // What the jitter moved everything by since the last frame, to take back out.
+    vec2 shift;
+    uvec2 render;
+    // What the motion vectors are as big as: the render, or the output.
+    uvec2 size;
+    // Where they begin in the game's image.
+    uint at;
+} t;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, ivec2(t.render)))) return;
+    ivec2 q = ivec2((vec2(p) + 0.5) * vec2(t.size) / vec2(t.render));
+    ivec2 at = ivec2(t.at & 0xffffu, t.at >> 16) + q;
+    vec2 v = texelFetch(Motion, min(at, textureSize(Motion, 0) - 1), 0).xy * t.scale + t.shift;
+    imageStore(Ready, p, vec4(v, 0.0, 0.0));
+}
