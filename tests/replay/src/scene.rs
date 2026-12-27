@@ -149,6 +149,9 @@ impl Scenario {
 
     pub fn motion_size(&self) -> [u32; 2] { if self.flags & flag::DISPLAY_RES_MV != 0 { self.output } else { self.render } }
 
+    /// What a frame's motion vectors count in pixels of: the output's, or the render's at the time.
+    pub fn motion_in(&self, t: u32) -> [u32; 2] { if self.flags & flag::DISPLAY_RES_MV != 0 { self.output } else { self.render_at(t) } }
+
     pub fn render_at(&self, t: u32) -> [u32; 2] {
         if self.dynamic {
             // up and down between all of it and 5/8
