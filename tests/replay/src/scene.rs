@@ -67,7 +67,7 @@ const STREET: Scenario = Scenario { render: [480, 270], output: [960, 540], flag
 
 const LARGE_MOTION: u32 = flag::HDR | flag::DISPLAY_RES_MV | flag::MV_JITTERED | flag::AUTO_EXPOSURE;
 
-pub const SCENARIOS: [Scenario; 20] = [
+pub const SCENARIOS: [Scenario; 21] = [
     Scenario { name: "perf", flags: flag::HDR | flag::DEPTH_INVERTED, quality: quality::PERFORMANCE, sharpness: 0.4, ..PLAIN },
     Scenario { name: "quality", render: [426, 240], color: SCREEN, flags: flag::SHARPEN, api: api::DLSS_DX12, quality: quality::QUALITY, sharpness: 0.8, mv_scale: [-1.0, 1.0], ..PLAIN },
     Scenario {
@@ -132,6 +132,7 @@ pub const SCENARIOS: [Scenario; 20] = [
     Scenario { name: "still", place: Place::Street(0.0), ..STREET },
     Scenario { name: "stroll", place: Place::Street(1.37), ..STREET },
     Scenario { name: "run", place: Place::Street(13.3), ..STREET },
+    Scenario { name: "strolljittered", flags: flag::HDR | flag::DEPTH_INVERTED | flag::MV_JITTERED, place: Place::Street(1.37), ..STREET },
     Scenario { name: "strollquality", render: [640, 360], quality: quality::QUALITY, place: Place::Street(1.37), ..STREET },
     Scenario { name: "dynamic", render: [640, 360], quality: quality::QUALITY, place: Place::Street(1.37), dynamic: true, ..STREET },
     Scenario { name: "strollultra", render: [320, 180], quality: quality::ULTRA_PERFORMANCE, place: Place::Street(1.37), ..STREET },
@@ -173,6 +174,16 @@ impl Scenario {
     /// Where in its pixels a frame looks, from the middle of each. A game tells its upscaler which
     /// way it moved the picture, so that's the other way around.
     pub fn looks_at(&self, t: u32) -> [f32; 2] { if self.place != Place::Pattern { self.jitter(t).map(|j| -j) } else { self.jitter(t) } }
+
+    /// How far the jitter alone moved what's seen since the frame before, as a part of the picture.
+    /// It's in the motion vectors of the games that say theirs have it.
+    pub fn shaken(&self, t: u32) -> [f32; 2] {
+        if self.flags & flag::MV_JITTERED == 0 || t == 0 {
+            return [0.0; 2];
+        }
+        let ([now, before], [size, was]) = ([self.looks_at(t), self.looks_at(t - 1)], [self.render_at(t), self.render_at(t - 1)]);
+        [0, 1].map(|i| now[i] / size[i] as f32 - before[i] / was[i] as f32)
+    }
 
     /// The pattern has only eight places to look from, the rest as many as a game would.
     fn jitter(&self, t: u32) -> [f32; 2] {

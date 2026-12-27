@@ -299,11 +299,12 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
             }
             // a game draws these along with the rest, so they're of what its depth is of
             let aside = if s.motion_with_depth() { jitter } else { [0.0; 2] };
-            let pixels = s.motion_in(t);
+            let (pixels, shaken) = (s.motion_in(t), s.shaken(t));
             for y in 0..motion_size[1] {
                 for x in 0..motion_size[0] {
                     let p = s.at((x as f32 + 0.5 + aside[0]) / motion_size[0] as f32, (y as f32 + 0.5 + aside[1]) / motion_size[1] as f32, t);
-                    motion.put(x, y, [p.moved[0] * pixels[0] as f32 * s.mv_scale[0], p.moved[1] * pixels[1] as f32 * s.mv_scale[1], 0.0, 0.0]);
+                    let moved = [0, 1].map(|i| (p.moved[i] + shaken[i]) * pixels[i] as f32 * s.mv_scale[i]);
+                    motion.put(x, y, [moved[0], moved[1], 0.0, 0.0]);
                 }
             }
             exposure.put(0, 0, [0.7 + 0.1 * t as f32; 4]);
