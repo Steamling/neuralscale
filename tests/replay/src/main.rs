@@ -348,6 +348,12 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
             t += 1;
             continue;
         }
+        // a game that has to wait for its drive in the middle of a frame
+        if t == 2 && waiting.is_none() {
+            if let Some(ms) = std::env::var("REPLAY_STALL_MS").ok().and_then(|n| n.parse().ok()) {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
+        }
         let started = std::time::Instant::now();
         run()?;
         if let Some(line) = &waiting {

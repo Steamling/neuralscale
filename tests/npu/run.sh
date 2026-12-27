@@ -23,7 +23,7 @@ sed "s|@LIBRARY@|${layer}|" "${root}/layer/VkLayer_steamling_neuralscale.json.in
 
 play() {  # $1 what should fail, $2 backend, $3 scenario, $4 what the status has to say before it starts
   rm -f "${w}"/{calls,status}
-  env NEURALSCALE="$2" NEURALSCALE_DIR="${w}" NEURALSCALE_STATUS_FILE="${w}/status" NEURALSCALE_LOG=3 NEURALSCALE_NPU_WAIT_MS=60000 \
+  env NEURALSCALE="$2" NEURALSCALE_DIR="${w}" NEURALSCALE_STATUS_FILE="${w}/status" NEURALSCALE_LOG=3 NEURALSCALE_NPU_WAIT_MS="${patience:-60000}" REPLAY_STALL_MS="${stall:-}" \
     FAKE_NPU_FAILS="$1" FAKE_NPU_LOG="${w}/calls" ${4:+REPLAY_WAIT_FOR="$4"} VK_LAYER_PATH="${w}" VK_INSTANCE_LAYERS=VK_LAYER_STEAMLING_neuralscale \
     timeout 600 "${replay}" "$3" 5 > "${w}/pictures" 2> "${w}/log" || echo "exit $?" >> "${w}/pictures"
 }
@@ -48,6 +48,10 @@ for fails in register alloc power busy; do
   play "${fails}" "${npu}" hd npu=1
   is "no ${fails}: pictures" "$(cat "${w}/pictures")" "$(cat "${w}/hd")"
 done
+# the game takes longer to send a frame off than the NPU would wait for one that's thrown away
+patience=8000 stall=12000 play "" "${npu}" hd npu=1
+is "late: pictures" "$(cat "${w}/pictures")" "$(cat "${w}/hd")"
+is "late: tag" "$(status backend_tag)" FSR4.1-Lite-NPU
 echo broken > "${w}/npu/saved/fsr412_lite_zc_s8.bin"
 play best "${npu}" hd npu=1
 is "broken file: pictures" "$(cat "${w}/pictures")" "$(cat "${w}/hd")"

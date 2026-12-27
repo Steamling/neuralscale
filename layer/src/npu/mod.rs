@@ -62,6 +62,8 @@ struct State {
     finished: [u32; PLACES],
     /// When the NPU started on the frame it's busy with.
     running: Option<Instant>,
+    /// The newest frame there is, and when it came.
+    newest: Option<(u32, Instant)>,
     /// How long the last one took.
     us: u32,
     /// The game is ending, or doesn't want the NPU any more.
@@ -75,7 +77,7 @@ struct Shared {
 
 impl Shared {
     fn new() -> Arc<Self> {
-        let state = State { stage: Stage::Starting, finished: [0; PLACES], running: None, us: 0, ending: false };
+        let state = State { stage: Stage::Starting, finished: [0; PLACES], running: None, newest: None, us: 0, ending: false };
         Arc::new(Self { state: Mutex::new(state), changed: Condvar::new() })
     }
 
@@ -122,6 +124,7 @@ impl Npu {
 
     pub fn give(&self, job: Job) {
         if let Some(jobs) = &self.jobs {
+            self.shared.change(|s| s.newest = Some((job.seq, Instant::now())));
             let _ = jobs.send(job);
         }
     }
@@ -146,7 +149,10 @@ impl Npu {
     pub fn abandon(&mut self) {
         self.jobs = None;
         self.worker = None;
-        self.shared.change(|s| s.stage = Stage::Failed("npu_stuck".into()));
+        self.shared.change(|s| {
+            s.stage = Stage::Failed("npu_stuck".into());
+            s.ending = true;
+        });
     }
 }
 
@@ -160,6 +166,9 @@ impl Drop for Npu {
         }
     }
 }
+
+/// The NPU slows down when there was nothing to do for this long.
+const PAUSED: Duration = Duration::from_millis(500);
 
 struct Worker {
     npu: Runtime,
@@ -181,7 +190,6 @@ impl Worker {
         say!(INFO, "the NPU is ready after {:.1} s", started.elapsed().as_secs_f32());
         let file = worker.memory.file.filter(|_| worker.network.as_ref().is_some_and(|n| n.shares));
         shared.change(|s| s.stage = Stage::Ready { file });
-        const PAUSED: Duration = Duration::from_millis(500);
         loop {
             let job = match jobs.recv_timeout(PAUSED) {
                 Err(RecvTimeoutError::Timeout) => {
@@ -224,7 +232,7 @@ impl Worker {
     /// Does one frame. Gives back how long the NPU took, or None if there was nothing to do.
     fn frame(&mut self, job: &Job, shared: &Shared) -> Result<Option<u32>, Reason> {
         self.npu.set_pace(self.gear.now);
-        if !reached(job) {
+        if !self.reached(job, shared) {
             return Ok(None);
         }
         let part = |at: *mut u8, output| unsafe { at.add(place(job.place, output)) };
@@ -241,6 +249,40 @@ impl Worker {
         self.gear.shift(took.as_secs_f32() * 1000.0);
         Ok(Some(took.as_micros() as u32))
     }
+
+    /// Waits for the GPU's first pass. It never comes if the game threw the frame away, but it can
+    /// also take long: a game that has to wait for its drive in the middle of a frame sends the frame
+    /// off when it has what it wanted. Nothing waits for the NPU until there's a frame after this
+    /// one, so only then the time counts.
+    fn reached(&mut self, job: &Job, shared: &Shared) -> bool {
+        let since = Instant::now();
+        let mut resting = false;
+        // The GPU counts up, and the numbers may wrap around.
+        while (unsafe { &*job.mark }.load(Acquire).wrapping_sub(job.seq) as i32) < 0 {
+            {
+                let state = shared.lock();
+                let late = state.newest.is_some_and(|(seq, when)| seq != job.seq && when.elapsed() > settings::fixed().npu_wait);
+                if state.ending || late {
+                    return false;
+                }
+            }
+            let waited = since.elapsed();
+            if waited > PAUSED && !resting {
+                self.npu.set_pace(Pace::Rest);
+                resting = true;
+            }
+            std::thread::sleep(match waited.as_millis() {
+                0 => Duration::from_millis(1),
+                ..500 => Duration::from_micros(250),
+                ..2000 => Duration::from_millis(5),
+                _ => Duration::from_millis(20),
+            });
+        }
+        if resting {
+            self.npu.set_pace(self.gear.now);
+        }
+        true
+    }
 }
 
 impl Drop for Worker {
@@ -249,21 +291,6 @@ impl Drop for Worker {
             self.npu.unload(network);
         }
     }
-}
-
-/// Waits for the GPU's first pass. It never comes if the game threw the frame away.
-fn reached(job: &Job) -> bool {
-    let give_up = Instant::now() + settings::fixed().npu_wait;
-    let mut nap = Duration::from_millis(1);
-    // The GPU counts up, and the numbers may wrap around.
-    while (unsafe { &*job.mark }.load(Acquire).wrapping_sub(job.seq) as i32) < 0 {
-        if Instant::now() > give_up {
-            return false;
-        }
-        std::thread::sleep(nap);
-        nap = Duration::from_micros(250);
-    }
-    true
 }
 
 /// Loads the network, from what was saved the last time if that still works.
