@@ -195,7 +195,8 @@ impl Steady {
         let scale = |s: f32, size: u32| (if s != 0.0 { s } else { 1.0 }) / size as f32;
         let jitter = [f.jitter_x, f.jitter_y];
         let jitter_cancel = match self.last_jitter.replace(jitter) {
-            Some(last) if f.flags & flag::MV_JITTERED != 0 && !reset => [(last[0] - jitter[0]) / rw as f32, (last[1] - jitter[1]) / rh as f32],
+            // The jitter moved everything by this much since the frame before, so it comes off.
+            Some(last) if f.flags & flag::MV_JITTERED != 0 && !reset => [(jitter[0] - last[0]) / rw as f32, (jitter[1] - last[1]) / rh as f32],
             _ => [0.0; 2],
         };
         Motion { scale: [scale(f.mv_scale_x, mv_w), scale(f.mv_scale_y, mv_h)], jitter_cancel }
