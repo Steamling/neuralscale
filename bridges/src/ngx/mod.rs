@@ -272,6 +272,8 @@ unsafe fn evaluate(api: Api, commands: *mut c_void, feature: *const Feature, par
 
     let first = |sizes: [Option<u32>; 4]| sizes.into_iter().flatten().find(|s| *s != 0).unwrap_or(0);
     let number = |name| p.float(name).unwrap_or(0.0);
+    // 1 where it says nothing that makes sense
+    let factor = |name| p.float(name).filter(|e| *e > 0.0).unwrap_or(1.0);
     let sharpness = number("Sharpness");
     let mut flags = feature.flags;
     if sharpness > 0.01 {
@@ -297,7 +299,8 @@ unsafe fn evaluate(api: Api, commands: *mut c_void, feature: *const Feature, par
         jitter_y: number("Jitter.Offset.Y"),
         mv_scale_x: scale(number("MV.Scale.X")),
         mv_scale_y: scale(number("MV.Scale.Y")),
-        pre_exposure: p.float("DLSS.Pre.Exposure").filter(|e| *e > 0.0).unwrap_or(1.0),
+        // the second makes up for an exposure image that's off by as much
+        pre_exposure: factor("DLSS.Pre.Exposure") / factor("DLSS.Exposure.Scale"),
         sharpness,
         flags,
         api: match api {

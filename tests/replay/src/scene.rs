@@ -37,6 +37,9 @@ pub struct Scenario {
     place: Place,
     /// The render's size changes every other frame, as with a dynamic resolution.
     dynamic: bool,
+    /// What the game has multiplied its colors by already, and what its exposure says they have to be
+    /// multiplied by in all to look right.
+    light: Option<[f32; 2]>,
 }
 
 const HDR: F = F::R16G16B16A16_SFLOAT;
@@ -61,13 +64,14 @@ const PLAIN: Scenario = Scenario {
     exposure: false,
     place: Place::Pattern,
     dynamic: false,
+    light: None,
 };
 
 const STREET: Scenario = Scenario { render: [480, 270], output: [960, 540], flags: flag::HDR | flag::DEPTH_INVERTED, quality: quality::PERFORMANCE, sharpness: 0.0, ..PLAIN };
 
 const LARGE_MOTION: u32 = flag::HDR | flag::DISPLAY_RES_MV | flag::MV_JITTERED | flag::AUTO_EXPOSURE;
 
-pub const SCENARIOS: [Scenario; 22] = [
+pub const SCENARIOS: [Scenario; 26] = [
     Scenario { name: "perf", flags: flag::HDR | flag::DEPTH_INVERTED, quality: quality::PERFORMANCE, sharpness: 0.4, ..PLAIN },
     Scenario { name: "quality", render: [426, 240], color: SCREEN, flags: flag::SHARPEN, api: api::DLSS_DX12, quality: quality::QUALITY, sharpness: 0.8, mv_scale: [-1.0, 1.0], ..PLAIN },
     Scenario {
@@ -140,6 +144,12 @@ pub const SCENARIOS: [Scenario; 22] = [
     Scenario { name: "drive", place: Place::Road(0.11), ..STREET },
     Scenario { name: "drivequality", render: [640, 360], quality: quality::QUALITY, place: Place::Road(0.11), ..STREET },
     Scenario { name: "race", place: Place::Road(0.6), ..STREET },
+    // Bright daylight and a dark night, from a game that puts them right before it upscales, one that
+    // leaves that to the exposure, and one that doesn't give any.
+    Scenario { name: "sunny", place: Place::Street(1.37), light: Some([0.05, 0.05]), exposure: true, ..STREET },
+    Scenario { name: "sunnyraw", place: Place::Street(1.37), light: Some([1.0, 0.05]), exposure: true, ..STREET },
+    Scenario { name: "night", place: Place::Road(0.11), light: Some([8.0, 8.0]), exposure: true, ..STREET },
+    Scenario { name: "nightauto", flags: flag::HDR | flag::DEPTH_INVERTED | flag::AUTO_EXPOSURE, place: Place::Road(0.11), light: Some([8.0, 8.0]), ..STREET },
 ];
 
 impl Scenario {
@@ -163,6 +173,12 @@ impl Scenario {
         }
         if self.smaller.is_some_and(|from| t >= from) { self.render.map(|s| (s * 3 / 4) & !1) } else { self.render }
     }
+
+    /// How much brighter a frame's colors are than they should look.
+    pub fn too_bright(&self) -> f32 { self.light.map_or(1.0, |[done, all]| done / all) }
+
+    /// What the exposure image holds.
+    pub fn exposure_at(&self, t: u32) -> f32 { self.light.map_or(0.7 + 0.1 * t as f32, |[_, all]| all) }
 
     /// What's at a place in the picture, both from 0 to 1.
     pub fn at(&self, x: f32, y: f32, t: u32) -> Point {
@@ -230,7 +246,7 @@ impl Scenario {
             jitter_y,
             mv_scale_x: self.mv_scale[0],
             mv_scale_y: self.mv_scale[1],
-            pre_exposure: self.pre_exposure,
+            pre_exposure: self.light.map_or(self.pre_exposure, |[done, _]| done),
             sharpness: self.sharpness,
             camera_fov_y: 1.05,
             flags: self.flags | if self.cut == Some(t) { flag::RESET } else { 0 },

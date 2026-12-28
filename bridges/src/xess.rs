@@ -118,6 +118,7 @@ impl Context {
             .into_iter()
             .filter(|(given, _)| has(*given))
             .fold(0, |all, (_, f)| all | f);
+        flags |= flag::NOT_EXPOSED;
         if !has(init::NOT_HDR) {
             flags |= flag::HDR;
         }
@@ -141,7 +142,8 @@ impl Context {
             jitter_y: e.jitter[1] * self.jitter_scale[1],
             mv_scale_x: velocity[0] * self.velocity_scale[0],
             mv_scale_y: velocity[1] * self.velocity_scale[1],
-            pre_exposure: if e.exposure_scale > 0.0 { e.exposure_scale } else { 1.0 } * self.exposure,
+            // what the colors are still to be multiplied by, where the others say what they were
+            pre_exposure: 1.0 / (if e.exposure_scale > 0.0 { e.exposure_scale } else { 1.0 } * self.exposure),
             flags,
             api,
             quality: quality(init.quality).unwrap_or_else(|| quality_of(render[0], init.output[0])),

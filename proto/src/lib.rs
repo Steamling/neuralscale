@@ -22,6 +22,8 @@ pub mod flag {
     /// The motion vectors include the camera's jitter.
     pub const MV_JITTERED: u32 = 1 << 6;
     pub const AUTO_EXPOSURE: u32 = 1 << 7;
+    /// The colors still have to be divided by `pre_exposure` to look right, even without an exposure image.
+    pub const NOT_EXPOSED: u32 = 1 << 8;
 }
 
 /// `Frame::api`: how the game asked.
@@ -99,6 +101,7 @@ pub struct Frame {
     pub jitter_y: f32,
     pub mv_scale_x: f32,
     pub mv_scale_y: f32,
+    /// What the game has multiplied the colors by already. AMD and NVIDIA call it the same.
     pub pre_exposure: f32,
     pub sharpness: f32,
     /// The camera's vertical field of view, or 0 if the game didn't say.

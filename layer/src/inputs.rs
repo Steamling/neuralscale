@@ -154,6 +154,7 @@ pub struct Params {
     pub jitter: [f32; 2],
     pub mv_scale: [f32; 2],
     pub jitter_cancel: [f32; 2],
+    /// What the colors have to be multiplied by, times what's in the exposure image, if there is one.
     pub exposure: f32,
     pub sharpness: f32,
     pub render: [u32; 2],
@@ -168,8 +169,16 @@ pub struct Params {
 
 const _: () = assert!(size_of::<Params>() == 72);
 
-/// The frame's own exposure value, if the game gave one that makes sense.
+/// What the game has multiplied the colors by already, if it said and that makes sense.
 pub fn pre_exposure(frame: &Frame) -> Option<f32> { Some(frame.pre_exposure).filter(|e| e.is_finite() && *e > 1e-4) }
+
+/// What brings the colors to where the upscalers expect them: around 1 for what's neither bright nor
+/// dark. An exposure image says how far off the scene is, from before the game multiplied it by
+/// anything. Without one, whatever the game multiplied it by was to get it there.
+fn exposure(frame: &Frame, image: bool) -> f32 {
+    let still_to_do = image || frame.flags & flag::NOT_EXPOSED != 0;
+    pre_exposure(frame).filter(|_| still_to_do).map_or(1.0, |e| 1.0 / e)
+}
 
 /// How to read the game's motion vectors.
 pub struct Motion {
@@ -212,7 +221,7 @@ impl Params {
             jitter: [f.jitter_x, f.jitter_y],
             mv_scale: motion.scale,
             jitter_cancel: motion.jitter_cancel,
-            exposure: pre_exposure(f).unwrap_or(1.0),
+            exposure: exposure(f, inputs.exposure.is_some()),
             sharpness,
             render: [render.0, render.1],
             output: [job.out_w, job.out_h],
@@ -334,3 +343,21 @@ impl Targets {
 
 /// The layout the game's image is in, and has to be in again afterwards.
 fn layout(job: &Job) -> vk::ImageLayout { job.frame.output.layout_or(vk::ImageLayout::GENERAL) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exposures() {
+        let of = |pre_exposure, flags, image| exposure(&Frame { pre_exposure, flags, ..Default::default() }, image);
+        // made 20 times darker already, and the image says that's what it takes
+        assert_eq!(of(0.05, 0, true) * 0.05, 1.0);
+        assert_eq!(of(0.05, 0, false), 1.0);
+        // Intel's number is for something that's still to be done
+        assert_eq!(of(1.0 / 0.25, flag::NOT_EXPOSED, false), 0.25);
+        for nonsense in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(of(nonsense, 0, true), 1.0);
+        }
+    }
+}
