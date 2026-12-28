@@ -47,6 +47,17 @@ impl Caller {
     }
 }
 
+/// `VkPhysicalDeviceComputeShaderDerivativesPropertiesKHR`, which is newer than our Vulkan bindings.
+#[repr(C)]
+struct Derivatives {
+    kind: S,
+    next: *mut c_void,
+    /// In mesh and task shaders too.
+    everywhere: vk::Bool32,
+}
+
+const DERIVATIVES: S = S::from_raw(1_000_511_000);
+
 /// DXVK and vkd3d draw differently on a graphics card that works in tiles, as the Adreno does, and
 /// go by the driver to know. So they hear the truth about it, and only the game is told a story:
 /// the card's name comes to it through DXVK, and the driver's through DXVK-NVAPI. That one asks
@@ -81,6 +92,19 @@ pub unsafe fn properties2(p: &mut vk::PhysicalDeviceProperties2, caller: Caller)
         d.driver_id = vk::DriverId::NVIDIA_PROPRIETARY;
         copy(&mut d.driver_name, name);
         copy(&mut d.driver_info, info);
+        if caller == Caller::Dxvk {
+            // DXVK-NVAPI tells the generations of cards apart by what they can do, and here that's
+            // what the Adreno can. With these two it's Ampere on every driver that can vary the
+            // shading rate. One before Turing isn't offered DLSS by many games, and one after
+            // Ampere is offered frame generation.
+            let rate = find(S::PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR).cast::<vk::PhysicalDeviceFragmentShadingRatePropertiesKHR>();
+            if let Some(r) = rate.as_mut() {
+                r.primitive_fragment_shading_rate_with_multiple_viewports = vk::TRUE;
+            }
+            if let Some(d) = find(DERIVATIVES).cast::<Derivatives>().as_mut() {
+                d.everywhere = vk::FALSE;
+            }
+        }
     }
     properties(&mut p.properties);
 }
@@ -206,6 +230,24 @@ mod tests {
         assert_eq!(told(Caller::Vkd3d, true, false), (0x5143, 26, turnip, turnip));
         // vkd3d looks for the card DXVK named
         assert_eq!(told(Caller::Vkd3d, false, false), (NVIDIA, DRIVER_VERSION, turnip, turnip));
+    }
+
+    #[test]
+    fn dxvk_nvapi_hears_of_one_generation() {
+        // what it goes by, from a driver that says the opposite
+        let told = |caller: Caller, driver: bool| {
+            let mut other = Derivatives { kind: DERIVATIVES, next: std::ptr::null_mut(), everywhere: vk::TRUE };
+            let mut rate = vk::PhysicalDeviceFragmentShadingRatePropertiesKHR { p_next: (&raw mut other).cast(), ..Default::default() };
+            let mut d = vk::PhysicalDeviceDriverProperties { p_next: (&raw mut rate).cast(), ..Default::default() };
+            let asked = if driver { (&raw mut d).cast() } else { (&raw mut rate).cast() };
+            unsafe { properties2(&mut vk::PhysicalDeviceProperties2 { p_next: asked, ..Default::default() }, caller) };
+            (rate.primitive_fragment_shading_rate_with_multiple_viewports, other.everywhere)
+        };
+        assert_eq!(told(Caller::Dxvk, true), (vk::TRUE, vk::FALSE));
+        // everyone else may be about to use them
+        for (caller, driver) in [(Caller::Dxvk, false), (Caller::Vkd3d, true), (Caller::Game, true)] {
+            assert_eq!(told(caller, driver), (vk::FALSE, vk::TRUE));
+        }
     }
 
     #[test]
