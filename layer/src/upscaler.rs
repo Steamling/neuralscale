@@ -179,6 +179,10 @@ impl Attempt<'_> {
     fn with<E: Engine>(&mut self, slot: &mut Slot<E>) -> Result<Done, Not> {
         slot.start(self.gpu, self.assets);
         slot.settled(self.patience);
+        // What it kept is from before others did some frames, or none did. Things have moved since.
+        if slot.last.is_some_and(|(last, _)| last + 1 < self.frame) {
+            slot.reset();
+        }
         slot.last = Some((self.frame, Instant::now()));
         match &mut slot.state {
             State::Settled(Ok(engine)) => engine.upscale(self.views, self.commands, self.job).map_err(Not::Now),

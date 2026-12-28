@@ -130,6 +130,7 @@ NEURALSCALE=steamling REPLAY_SCORE=1 replay drive 16
 
 With `REPLAY_HURT=1`, or any other number, some frames come with sizes and values that make no sense.
 Whatever a game sends, the layer has to stay inside the game's images and get back to a good picture.
+With `REPLAY_OFF=12-18` and a `NEURALSCALE_CTRL_FILE` the upscaler is switched off for those frames.
 With `REPLAY_STALL_MS=500` the third frame is sent off that much later, as in a game that has to wait
 for its drive.
 

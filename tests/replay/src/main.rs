@@ -13,7 +13,8 @@
 //! `REPLAY_DRAWABLE=1` or `0` says whether the game's output can be drawn into, and `REPLAY_MAP2=1`
 //! has memory mapped with `vkMapMemory2KHR`, as Wine does for a game that turned that on. With
 //! `REPLAY_HURT=NUMBER` the first half of the frames say things about themselves that can't be true,
-//! differently for each number, and the rest show how well it got over that.
+//! differently for each number, and the rest show how well it got over that. `REPLAY_OFF=FROM-TO`
+//! switches the upscaler off for those frames, through the file in `NEURALSCALE_CTRL_FILE`.
 
 mod hurt;
 mod scene;
@@ -285,7 +286,18 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
     let mut times = Vec::new();
     let mut score = std::env::var_os("REPLAY_SCORE").map(|_| Score { kept: std::env::var_os("REPLAY_IDEAL").map(Into::into), ..Default::default() });
     let mut hurt = std::env::var("REPLAY_HURT").ok().and_then(|n| n.parse().ok()).map(hurt::Hurt::new);
+    let off = std::env::var("REPLAY_OFF").ok().and_then(|r| r.split_once('-').and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?))));
     while t < frames {
+        if let (Some((from, to)), Some(file)) = (off.filter(|(from, to)| [*from, *to].contains(&t)), std::env::var_os("NEURALSCALE_CTRL_FILE")) {
+            // the layer looks at it ten times a second, and only while there are frames
+            std::fs::write(file, format!("enabled={}\n", u8::from(!(from..to).contains(&t))))?;
+            for _ in 0..3 {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                unsafe { d.begin_command_buffer(c, &once) }?;
+                gpu.ring(c, &mail, Ring::Hello, 7);
+                unsafe { d.end_command_buffer(c) }?;
+            }
+        }
         let (render, jitter) = (s.render_at(t), s.looks_at(t));
         let again = fast && seq > 100;
         if !again {
