@@ -271,10 +271,11 @@ impl Worker {
                 self.npu.set_pace(Pace::Rest);
                 resting = true;
             }
+            // a whole millisecond first, then often while it's due, and less often the longer it isn't
             std::thread::sleep(match waited.as_millis() {
                 0 => Duration::from_millis(1),
-                ..500 => Duration::from_micros(250),
-                ..2000 => Duration::from_millis(5),
+                1..500 => Duration::from_micros(250),
+                500..2000 => Duration::from_millis(5),
                 _ => Duration::from_millis(20),
             });
         }
