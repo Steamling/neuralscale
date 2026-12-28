@@ -116,7 +116,13 @@ impl Steamling {
         let (picture, old_picture) = if picture_fits { (picture, None) } else { (None, picture) };
         self.old.keep(self.frames, Some([old_track, old_picture]));
         self.reset |= !picture_fits;
-        self.kept = Some(Kept { track: track.or_else(|| two(room))?, picture: picture.or_else(|| two(output))? });
+        let (new_track, new_picture) = (if track_fits { None } else { two(room) }, if picture_fits { None } else { two(output) });
+        if new_track.is_none() != track_fits || new_picture.is_none() != picture_fits {
+            // out of memory, but the GPU may still be reading what there was
+            self.old.keep(self.frames, Some([track, picture]));
+            return None;
+        }
+        self.kept = Some(Kept { track: track.or(new_track)?, picture: picture.or(new_picture)? });
         say!(INFO, "Steamling Upscaler: {}x{} to {}x{}", render.0, render.1, output.0, output.1);
         Some(())
     }
