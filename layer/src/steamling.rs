@@ -158,7 +158,7 @@ impl Engine for Steamling {
         let output = (job.out_w, job.out_h);
         self.old.tidy(self.frames);
         self.resize(render, output).ok_or("steamling_alloc_failed")?;
-        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("steamling_view_failed")?.for_drawing().metered(job, &mut self.meter);
+        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("steamling_view_failed")?.for_drawing().metered(job, &mut self.meter, true);
         let theirs = job.output.known().filter(|_| job.output_drawable).and_then(|o| self.finish_for(o.format));
         let target = self.targets.pick(&self.gpu, views, job, theirs.is_some(), output, self.frames).ok_or("steamling_alloc_failed")?;
         let Some(kept) = &mut self.kept else { return Err("steamling_alloc_failed".into()) };

@@ -18,7 +18,7 @@ layout(std140, set = 0, binding = 0) uniform Params {
     uint  react_base;
     float sharpness;
     uint  out_base;
-    uint  pad0;
+    float brighter;   // than a frame ago, apart from what the exposure texture says
     // The render only fills a part of the images between the passes if it was larger before.
     uvec2 lastRenderSize;
     vec2  roomRcp;    // 1 / their size

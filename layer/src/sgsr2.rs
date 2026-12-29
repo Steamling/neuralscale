@@ -33,7 +33,8 @@ struct Settings {
     reactive_origin: u32,
     sharpness: f32,
     output_origin: u32,
-    pad: u32,
+    /// Than a frame ago, apart from what the exposure image says.
+    brighter: f32,
     /// The size of the render a frame ago.
     last_render: [u32; 2],
     /// The size of `Small`'s images.
@@ -196,7 +197,7 @@ impl Engine for Sgsr2 {
     fn upscale(&mut self, views: &mut Views, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
         let render = job.render;
         self.resize(render, (job.out_w, job.out_h)).ok_or("sgsr2_alloc_failed")?;
-        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("sgsr2_view_failed")?.metered(job, &mut self.meter);
+        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("sgsr2_view_failed")?.metered(job, &mut self.meter, true);
         let target = self.targets.pick(&self.gpu, views, job, true, (job.out_w, job.out_h), self.frames).ok_or("sgsr2_alloc_failed")?;
         let slot = self.frames as usize % SLOTS;
         self.old.tidy(self.frames);
@@ -253,7 +254,7 @@ impl Engine for Sgsr2 {
             reactive_origin: p.reactive_origin,
             sharpness,
             output_origin: target.origin,
-            pad: 0,
+            brighter: p.brighter.seen,
             last_render: std::mem::replace(&mut self.last_render, render).into(),
             room_inv: inverse(small.packed.size().into()),
         };

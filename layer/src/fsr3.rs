@@ -127,7 +127,7 @@ impl Engine for Fsr3 {
     fn upscale(&mut self, views: &mut Views, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
         let render = job.render;
         self.resize(render, (job.out_w, job.out_h)).ok_or("fsr3_alloc_failed")?;
-        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("fsr3_view_failed")?.metered(job, &mut self.meter);
+        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("fsr3_view_failed")?.metered(job, &mut self.meter, false);
         let target = self.targets.pick(&self.gpu, views, job, true, (job.out_w, job.out_h), self.frames).ok_or("fsr3_alloc_failed")?;
         let slot = self.frames as usize % SLOTS;
         self.old.tidy(self.frames);

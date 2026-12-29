@@ -24,6 +24,8 @@ layout(push_constant, std430) uniform Frame {
     uint motion_at;
     uint mask_at;
     uint output_at;
+    // How much brighter than a frame ago it got: what we see, and the game's own colors.
+    vec2 brighter;
     // The size of the render a frame ago.
     uvec2 render_before;
 } f;

@@ -1,12 +1,13 @@
 #version 450
-// How bright a picture is, for games that leave that to the upscaler. The answer is what to multiply
-// the colors by, the way a game's own exposure image has it, and what that was a frame ago.
+// What to multiply a picture's colors by, the way a game's exposure image has it, and what that was a
+// frame ago. It either comes from the game, or from how bright the picture is.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0) uniform sampler2D Color;
-layout(set = 0, binding = 1, rgba16f) uniform image2D Exposure;
+layout(set = 0, binding = 1) uniform sampler2D Given;
+layout(set = 0, binding = 2, rgba16f) uniform image2D Exposure;
 
 layout(push_constant, std430) uniform Look {
     uvec2 render;
@@ -15,6 +16,8 @@ layout(push_constant, std430) uniform Look {
     uint start_over;
     // Undoes what the game has multiplied the colors by already.
     float undo;
+    // The game has one.
+    uint given;
 } l;
 
 shared vec2 found[64];
@@ -22,7 +25,15 @@ shared vec2 found[64];
 // What's neither bright nor dark comes out as this.
 const float MIDDLE = 0.5;
 
+void keep(float now, float before) { imageStore(Exposure, ivec2(0), vec4(now, before > 0.0 ? before : now, 0.0, 0.0)); }
+
 void main() {
+    float before = l.start_over != 0u ? 0.0 : imageLoad(Exposure, ivec2(0)).r;
+    if (l.given != 0u) {
+        float now = texelFetch(Given, ivec2(0), 0).r;
+        if (gl_LocalInvocationIndex == 0u) keep(now > 1e-4 && now < 1e4 ? now : 1.0, before);
+        return;
+    }
     // 32 x 32 pixels, spread evenly over the picture, 16 for each of us
     vec2 sum = vec2(0.0);
     for (int i = 0; i < 16; i++) {
@@ -37,9 +48,8 @@ void main() {
     if (gl_LocalInvocationIndex != 0u) return;
     for (int i = 1; i < 64; i++) sum += found[i];
 
-    float before = l.start_over != 0u ? 0.0 : imageLoad(Exposure, ivec2(0)).r;
     float now = sum.y > 0.0 ? clamp(MIDDLE * exp2(-sum.x / sum.y), 2e-4, 5e3) : before > 0.0 ? before : 1.0;
     // It stays as it is until it's off by a lot. Each time it changes, the past has to change too.
     if (before > 0.0 && max(now, before) < 2.0 * min(now, before)) now = before;
-    imageStore(Exposure, ivec2(0), vec4(now, before > 0.0 ? before : now, 0.0, 0.0));
+    keep(now, before);
 }

@@ -28,6 +28,8 @@ layout(push_constant) uniform PC {
     uint  mv_base;
     uint  react_base;
     uint  pad0;
+    float u_brighter;
+    float u_game_brighter; // how much brighter than a frame ago the game's colors are
 } pc;
 
 ivec2 unpackBase(uint b) {
@@ -206,7 +208,7 @@ void main() {
 
     if (!is_reset && onscreen) {
         vec4 prev_sample = sampleHistoryCatmullRom(prev_uv, out_size);
-        mediump vec3 hist_ycc = rgbToYCoCg(tonemap(clamp(prev_sample.rgb, vec3(0.0), vec3(64000.0)) * eff_expo));
+        mediump vec3 hist_ycc = rgbToYCoCg(tonemap(clamp(prev_sample.rgb, vec3(0.0), vec3(64000.0)) * (eff_expo * pc.u_game_brighter)));
 
         // Variance-guided YCoCg clipping (tighter on moving/disoccluded edges -> ZERO trails!)
         m1 *= 1.0 / 9.0;

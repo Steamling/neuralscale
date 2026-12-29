@@ -187,7 +187,7 @@ impl Score {
     }
 
     fn add(&mut self, s: &Scenario, t: u32, picture: &[u8]) {
-        let seen = picture.chunks_exact(scene::bytes(s.color)).flat_map(|pixel| scene::as_seen(&scene::read(s.color, pixel).map(|c| c / s.too_bright())));
+        let seen = picture.chunks_exact(scene::bytes(s.color)).flat_map(|pixel| scene::as_seen(&scene::read(s.color, pixel).map(|c| c / s.too_bright(t))));
         let now: Vec<f32> = seen.zip(self.ideal(s, t)).map(|(is, ideal)| is - f32::from(ideal) / 65535.0).collect();
         let mean = |sum: f32| sum / now.len() as f32;
         self.wrong.push(mean(now.iter().map(|d| d * d).sum()));
@@ -306,7 +306,7 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
                 for x in 0..s.render[0] {
                     let p = s.at((x as f32 + 0.5 + jitter[0]) / render[0] as f32, (y as f32 + 0.5 + jitter[1]) / render[1] as f32, t);
                     let [r, g, b, a] = p.color;
-                    color.put(x, y, [r * s.too_bright(), g * s.too_bright(), b * s.too_bright(), a]);
+                    color.put(x, y, [r * s.too_bright(t), g * s.too_bright(t), b * s.too_bright(t), a]);
                     depth.put(x, y, [if s.depth_inverted() { p.near } else { 1.0 - p.near }; 4]);
                     mask.put(x, y, [f32::from(p.bright > 0.9); 4]);
                 }

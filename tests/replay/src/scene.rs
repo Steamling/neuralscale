@@ -40,6 +40,8 @@ pub struct Scenario {
     /// What the game has multiplied its colors by already, and what its exposure says they have to be
     /// multiplied by in all to look right.
     light: Option<[f32; 2]>,
+    /// The camera gets used to the light, so everything is to look a bit darker with each frame.
+    adapts: bool,
 }
 
 const HDR: F = F::R16G16B16A16_SFLOAT;
@@ -65,13 +67,14 @@ const PLAIN: Scenario = Scenario {
     place: Place::Pattern,
     dynamic: false,
     light: None,
+    adapts: false,
 };
 
 const STREET: Scenario = Scenario { render: [480, 270], output: [960, 540], flags: flag::HDR | flag::DEPTH_INVERTED, quality: quality::PERFORMANCE, sharpness: 0.0, ..PLAIN };
 
 const LARGE_MOTION: u32 = flag::HDR | flag::DISPLAY_RES_MV | flag::MV_JITTERED | flag::AUTO_EXPOSURE;
 
-pub const SCENARIOS: [Scenario; 28] = [
+pub const SCENARIOS: [Scenario; 31] = [
     Scenario { name: "perf", flags: flag::HDR | flag::DEPTH_INVERTED, quality: quality::PERFORMANCE, sharpness: 0.4, ..PLAIN },
     Scenario { name: "quality", render: [426, 240], color: SCREEN, flags: flag::SHARPEN, api: api::DLSS_DX12, quality: quality::QUALITY, sharpness: 0.8, mv_scale: [-1.0, 1.0], ..PLAIN },
     Scenario {
@@ -153,6 +156,10 @@ pub const SCENARIOS: [Scenario; 28] = [
     // The same from games that neither do it themselves nor give an exposure: the upscaler has to look.
     Scenario { name: "sunnyalone", flags: flag::HDR | flag::DEPTH_INVERTED | flag::AUTO_EXPOSURE, place: Place::Street(1.37), light: Some([1.0, 0.05]), ..STREET },
     Scenario { name: "nightalone", flags: flag::HDR | flag::DEPTH_INVERTED | flag::AUTO_EXPOSURE, place: Place::Road(0.11), light: Some([1.0, 100.0]), ..STREET },
+    // Out of a tunnel, by the same three kinds of games.
+    Scenario { name: "tunnel", place: Place::Road(0.11), light: Some([1.0, 1.0]), adapts: true, ..STREET },
+    Scenario { name: "tunnelraw", place: Place::Road(0.11), light: Some([1.0, 8.0]), exposure: true, adapts: true, ..STREET },
+    Scenario { name: "tunnelauto", flags: flag::HDR | flag::DEPTH_INVERTED | flag::AUTO_EXPOSURE, place: Place::Road(0.11), light: Some([1.0, 1.0]), adapts: true, ..STREET },
 ];
 
 impl Scenario {
@@ -177,11 +184,17 @@ impl Scenario {
         if self.smaller.is_some_and(|from| t >= from) { self.render.map(|s| (s * 3 / 4) & !1) } else { self.render }
     }
 
-    /// How much brighter a frame's colors are than they should look.
-    pub fn too_bright(&self) -> f32 { self.light.map_or(1.0, |[done, all]| done / all) }
+    /// What's left of the light once the camera is used to it.
+    fn eye(&self, t: u32) -> f32 { if self.adapts { 0.95f32.powi(t as i32) } else { 1.0 } }
+
+    /// What the game has multiplied a frame's colors by. If it does that at all, it does all of it.
+    fn done(&self, t: u32) -> Option<f32> { self.light.map(|[done, all]| if done == all { done * self.eye(t) } else { done }) }
+
+    /// How much brighter a frame's colors are than they should look before the camera gets used to them.
+    pub fn too_bright(&self, t: u32) -> f32 { self.done(t).zip(self.light).map_or(1.0, |(done, [_, all])| done / all) }
 
     /// What the exposure image holds.
-    pub fn exposure_at(&self, t: u32) -> f32 { self.light.map_or(0.7 + 0.1 * t as f32, |[_, all]| all) }
+    pub fn exposure_at(&self, t: u32) -> f32 { self.light.map_or(0.7 + 0.1 * t as f32, |[_, all]| all * self.eye(t)) }
 
     /// What's at a place in the picture, both from 0 to 1.
     pub fn at(&self, x: f32, y: f32, t: u32) -> Point {
@@ -249,7 +262,7 @@ impl Scenario {
             jitter_y,
             mv_scale_x: self.mv_scale[0],
             mv_scale_y: self.mv_scale[1],
-            pre_exposure: self.light.map_or(self.pre_exposure, |[done, _]| done),
+            pre_exposure: self.done(t).unwrap_or(self.pre_exposure),
             sharpness: self.sharpness,
             camera_fov_y: 1.05,
             flags: self.flags | if self.cut == Some(t) { flag::RESET } else { 0 },

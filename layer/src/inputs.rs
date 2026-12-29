@@ -79,6 +79,13 @@ fn barrier_aspect(format: vk::Format) -> vk::ImageAspectFlags {
     }
 }
 
+/// Where our own exposure image gets its number from.
+#[derive(Clone, Copy)]
+enum Exposure {
+    Given(vk::ImageView),
+    Measured,
+}
+
 /// The game's images as the shaders see them, apart from the ones it didn't give.
 pub struct Inputs {
     pub color: vk::ImageView,
@@ -86,8 +93,8 @@ pub struct Inputs {
     pub motion: Option<vk::ImageView>,
     pub reactive: Option<vk::ImageView>,
     pub exposure: Option<vk::ImageView>,
-    /// `exposure` is from our own `Meter`.
-    metered: bool,
+    /// What the game gave, if `exposure` is from our own `Meter`.
+    metered: Option<Exposure>,
     /// The images that have to change layout for us, and back again afterwards.
     borrowed: Vec<(vk::Image, vk::ImageAspectFlags, vk::ImageLayout)>,
     /// How we use them.
@@ -131,19 +138,22 @@ impl Inputs {
         borrow(depth.is_some(), job.depth.image, barrier_aspect(job.depth.format), frame.depth.layout_or(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL));
         borrow(reactive.is_some(), job.reactive.image, color_bit, frame.reactive.layout_or(readable));
         borrow(exposure.is_some(), job.exposure.image, color_bit, frame.exposure.layout_or(readable));
-        Some(Self { color, depth, motion, reactive, exposure, metered: false, borrowed, used: Use::READ })
+        Some(Self { color, depth, motion, reactive, exposure, metered: None, borrowed, used: Use::READ })
     }
 
     /// The same, but read while drawing.
     pub fn for_drawing(self) -> Self { Self { used: Use::LOOK, ..self } }
 
-    /// The same, with an exposure of our own if the game leaves that to us.
-    pub fn metered(self, job: &Job, meter: &mut Meter) -> Self {
-        if !meter.has_to_look(job, self.exposure.is_some()) {
-            return self;
-        }
+    /// The same, with an exposure of our own if the game leaves that to us. For those who need to know
+    /// what it was a frame ago, too (`both`), it's always ours.
+    pub fn metered(self, job: &Job, meter: &mut Meter, both: bool) -> Self {
+        let metered = match self.exposure {
+            given if meter.has_to_look(job, given.is_some()) => Exposure::Measured,
+            Some(view) if both => Exposure::Given(view),
+            _ => return self,
+        };
         // the meter computes, whatever the upscaler does
-        Self { exposure: Some(meter.image.view()), metered: true, used: Use::LOOK_OR_READ, ..self }
+        Self { exposure: Some(meter.image.view()), metered: Some(metered), used: Use::LOOK_OR_READ, ..self }
     }
 
     pub fn take(&self, cmd: &Commands) {
@@ -177,9 +187,10 @@ pub struct Params {
     pub motion_origin: u32,
     pub reactive_origin: u32,
     pub output_origin: u32,
+    pub brighter: Brighter,
 }
 
-const _: () = assert!(size_of::<Params>() == 72);
+const _: () = assert!(size_of::<Params>() == 80);
 
 /// What the game has multiplied the colors by already, if it said and that makes sense.
 pub fn pre_exposure(frame: &Frame) -> Option<f32> { Some(frame.pre_exposure).filter(|e| e.is_finite() && *e > 1e-4) }
@@ -195,6 +206,41 @@ fn exposure(frame: &Frame, image: bool) -> f32 {
     pre_exposure(frame).filter(|_| still_to_do).map_or(1.0, |e| 1.0 / e)
 }
 
+/// How much brighter everything is than a frame ago, because the camera gets used to the light. What
+/// we keep from the past has to follow, or it leaves trails.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Brighter {
+    /// As we see it, but without what an exposure image says.
+    pub seen: f32,
+    /// The colors that the game gives us.
+    pub game: f32,
+}
+
+/// What multiplied a frame's colors.
+#[derive(Clone, Copy, PartialEq)]
+struct Light {
+    game: f32,
+    ours: f32,
+    image: bool,
+}
+
+impl Light {
+    fn of(frame: &Frame, image: bool) -> Self {
+        let game = pre_exposure(frame).filter(|_| frame.flags & flag::NOT_EXPOSED == 0).unwrap_or(1.0);
+        Self { game, ours: exposure(frame, image), image }
+    }
+
+    fn since(self, before: Option<Self>) -> Brighter {
+        // more than that at once isn't a camera getting used to something
+        let change = |now: f32, before: f32| Some(now / before).filter(|c| (0.02..50.0).contains(c)).unwrap_or(1.0);
+        match before {
+            Some(b) if b.image == self.image => Brighter { seen: change(self.game * self.ours, b.game * b.ours), game: change(self.game, b.game) },
+            _ => Brighter { seen: 1.0, game: 1.0 },
+        }
+    }
+}
+
 /// Where the camera was moved to, in pixels of the render. It's always within one, so anything a lot
 /// larger is a mistake.
 pub fn jitter(frame: &Frame) -> [f32; 2] { [frame.jitter_x, frame.jitter_y].map(|j| if j.abs() <= 16.0 { j } else { 0.0 }) }
@@ -207,14 +253,15 @@ pub struct Motion {
     pub jitter_cancel: [f32; 2],
 }
 
-/// Remembers the last frame's jitter, for games whose motion vectors include it.
+/// Remembers the last frame's jitter, for games whose motion vectors include it, and its light.
 #[derive(Default)]
 pub struct Steady {
     last_jitter: Option<[f32; 2]>,
+    last_light: Option<Light>,
 }
 
 impl Steady {
-    pub fn forget(&mut self) { self.last_jitter = None; }
+    pub fn forget(&mut self) { *self = Self::default(); }
 
     pub fn motion(&mut self, job: &Job, render: (u32, u32), reset: bool) -> Motion {
         let f = job.frame;
@@ -235,12 +282,14 @@ impl Params {
     pub fn new(steady: &mut Steady, job: &Job, inputs: &Inputs, render: (u32, u32), reset: bool, sharpness: f32) -> Self {
         let f = job.frame;
         let motion = steady.motion(job, render, reset);
+        let light = Light::of(f, inputs.exposure.is_some());
+        let brighter = light.since(steady.last_light.replace(light).filter(|_| !reset));
         let flag = |on: bool, bit: u32| u32::from(on) << bit;
         Self {
             jitter: jitter(f),
             mv_scale: motion.scale,
             jitter_cancel: motion.jitter_cancel,
-            exposure: exposure(f, inputs.exposure.is_some()),
+            exposure: light.ours,
             sharpness,
             render: [render.0, render.1],
             output: [job.out_w, job.out_h],
@@ -250,12 +299,13 @@ impl Params {
                 | flag(reset, 3)
                 | flag(inputs.reactive.is_some(), 4)
                 | flag(inputs.exposure.is_some(), 5)
-                | flag(inputs.metered, 7),
+                | flag(inputs.metered.is_some(), 7),
             color_origin: f.color.origin(),
             depth_origin: f.depth.origin(),
             motion_origin: f.motion.origin(),
             reactive_origin: f.reactive.origin(),
             output_origin: f.output.origin(),
+            brighter,
         }
     }
 }
@@ -268,10 +318,11 @@ struct Look {
     at: u32,
     start_over: u32,
     undo: f32,
+    given: u32,
 }
 
-/// Measures how bright the picture is, for games that leave that to the upscaler. Its result takes the
-/// place of the game's own exposure image.
+/// Measures how bright the picture is, for games that leave that to the upscaler, and remembers what
+/// the exposure was a frame ago. Its result takes the place of the game's own exposure image.
 pub struct Meter {
     pass: Pass,
     _pool: DescriptorPool,
@@ -285,8 +336,8 @@ pub struct Meter {
 
 impl Meter {
     pub fn new(gpu: &Arc<Gpu>, assets: &Path) -> Option<Self> {
-        let pass = Pass::new(gpu, &assets.join("measure.spv"), &[TEXTURE, STORAGE], size_of::<Look>())?;
-        let (pool, sets) = descriptor_sets(gpu, SLOTS as u32, &[(TEXTURE, SLOTS as u32), (STORAGE, SLOTS as u32)], &[pass.set(); SLOTS])?;
+        let pass = Pass::new(gpu, &assets.join("measure.spv"), &[TEXTURE, TEXTURE, STORAGE], size_of::<Look>())?;
+        let (pool, sets) = descriptor_sets(gpu, SLOTS as u32, &[(TEXTURE, 2 * SLOTS as u32), (STORAGE, SLOTS as u32)], &[pass.set(); SLOTS])?;
         let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::STORAGE;
         Some(Self { pass, _pool: pool, sets, exact: gpu::sampler(gpu, vk::Filter::NEAREST)?, image: Image::new(gpu, 1, 1, vk::Format::R16G16B16A16_SFLOAT, usage)?, game_knows: false })
     }
@@ -301,14 +352,16 @@ impl Meter {
     /// Does its part for this frame, once the game's images are ready to be read. `then` is how the
     /// upscaler reads the result, and `frame` counts up.
     pub fn run(&mut self, cmd: &Commands, job: &Job, inputs: &Inputs, reset: bool, then: Use, frame: u64) {
-        if !inputs.metered {
+        let Some(from) = inputs.metered else {
             // too long ago to go by the next time
             self.image.ready = false;
             return;
-        }
+        };
+        let given = if let Exposure::Given(view) = from { Some(view) } else { None };
+        let game = |view| Bind::Texture(self.exact.raw, view);
         let set = self.sets[frame as usize % SLOTS];
-        bind(cmd.gpu, &[(set, 0, Bind::Texture(self.exact.raw, inputs.color)), (set, 1, Bind::Storage(self.image.view()))]);
-        let look = Look { render: job.render.into(), at: job.frame.color.origin(), start_over: (reset || !self.image.ready).into(), undo: exposure(job.frame, true) };
+        bind(cmd.gpu, &[(set, 0, game(inputs.color)), (set, 1, game(given.unwrap_or(inputs.color))), (set, 2, Bind::Storage(self.image.view()))]);
+        let look = Look { render: job.render.into(), at: job.frame.color.origin(), start_over: (reset || !self.image.ready).into(), undo: exposure(job.frame, true), given: given.is_some().into() };
         cmd.change(self.image.raw(), then.of(self.image.ready), Use::SHADER);
         cmd.dispatch(&self.pass, set, bytes(&look), 1, 1);
         cmd.change(self.image.raw(), Use::WRITE, then);
@@ -423,6 +476,24 @@ fn layout(job: &Job) -> vk::ImageLayout { job.frame.output.layout_or(vk::ImageLa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_past_follows_the_light() {
+        let of = |pre_exposure, flags, image| Light::of(&Frame { pre_exposure, flags, ..Default::default() }, image);
+        let since = |now: Light, before| now.since(Some(before));
+        // a game that does it all itself, and is half as bright as before
+        assert_eq!(since(of(0.5, 0, false), of(1.0, 0, false)), Brighter { seen: 0.5, game: 0.5 });
+        // the exposure image is from before that, so for us nothing has changed
+        assert_eq!(since(of(0.5, 0, true), of(1.0, 0, true)), Brighter { seen: 1.0, game: 0.5 });
+        // Intel's number is for us to use
+        assert_eq!(since(of(1.0 / 0.25, flag::NOT_EXPOSED, false), of(1.0 / 0.5, flag::NOT_EXPOSED, false)), Brighter { seen: 0.5, game: 1.0 });
+        let same = Brighter { seen: 1.0, game: 1.0 };
+        assert_eq!(of(0.5, 0, false).since(None), same);
+        assert_eq!(since(of(0.5, 0, false), of(1.0, 0, true)), same);
+        for nonsense in [0.0, -1.0, f32::NAN, f32::INFINITY, 1e30] {
+            assert_eq!(since(of(1.0, 0, false), of(nonsense, 0, false)), same);
+        }
+    }
 
     #[test]
     fn a_jitter_that_makes_no_sense_is_none() {

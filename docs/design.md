@@ -78,6 +78,7 @@ frame before while it works.
 | Our own upscaler, which draws | Computing, like all others | Adreno keeps pictures it draws compressed, and it can finish in the game's own image | Needs dynamic rendering, and a queue that can draw |
 | The Steamling Upscaler for everyone | FSR 4 Lite, the best looking by a little | It takes 1.6 ms a frame instead of 7.6 | A bit less detail in slow games |
 | Measure how bright a frame is if the game doesn't say | Taking its colors as they are | Some games hand over light as it is outside, thousands of times brighter or darker than a screen. That cost up to 9 dB | A thousand looks at the picture a frame, all in one small shader |
+| Change the past along with the exposure | Letting it catch up by itself | While a camera gets used to the light, the past would be too bright or too dark, and whatever moves would leave a trail. That cost 6 dB | One more small pass for games with an exposure image |
 | Say it's an RTX 2060 | Saying what it is | Games only offer DLSS on an RTX card | Games may pick settings meant for one. DXVK and vkd3d still hear the truth |
 | Read the settings from files | A connection to Governor | Works in a container, and nothing can hang | Up to a tenth of a second late |
 
