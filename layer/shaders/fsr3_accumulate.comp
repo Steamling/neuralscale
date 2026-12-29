@@ -229,8 +229,9 @@ void main() {
         // - Moving / disoccluded / clipped: increases rapidly toward 0.55 - 0.90 to kill trails
         mediump float prev_conf = clamp(prev_sample.a, 1.0 / 16.0, 1.0);
         mediump float base_alpha = max(1.0 / (prev_conf * 16.0 + 1.0), 0.075);
-        // Slightly favor fresh native pixels when jitter sample lands close to output pixel center
-        base_alpha = mix(base_alpha, min(base_alpha * 1.45, 0.25), center_prox);
+        // Slightly favor fresh native pixels when jitter sample lands close to output pixel center.
+        // While there's little to go by yet, each frame counts for more than that anyway.
+        base_alpha = mix(base_alpha, max(base_alpha, min(base_alpha * 1.45, 0.25)), center_prox);
         mediump float react = clamp(disocc * 0.75 + clip_dist * 4.5 + luma_diff * 0.25 + vel_norm * 0.18, 0.0, 0.90);
         mediump float alpha = clamp(max(base_alpha, react), 0.075, 1.0);
 
