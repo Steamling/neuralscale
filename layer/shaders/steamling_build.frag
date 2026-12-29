@@ -45,7 +45,8 @@ void main() {
     vec2 before = uv + track.xy;
     mediump float speed = length(track.xy * vec2(f.size));
     mediump vec4 past = speed > 0.05 ? past_at(before) : textureLod(Past, before, 0.0);
-    past.a = clamp(past.a, 0.0, 1.0);
+    // One pixel that isn't a number would spread over the whole picture, and never go away.
+    past = any(isnan(past)) || any(isinf(past)) ? vec4(0.0) : vec4(past.rgb, clamp(past.a, 0.0, 1.0));
     // From 1 down to a half, it looks less and less like it did. From there to 0, it wasn't there.
     mediump float same = track.a * 2.0;
     mediump float weight_past = past.a * MOST * min(same, 1.0);

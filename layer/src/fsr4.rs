@@ -6,7 +6,7 @@
 //! The network runs on the GPU in `fsr4_lite`, or on the NPU in `fsr4_npu`.
 
 use crate::gpu::{self, bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Old, Pass, Rect, Sampler, Timer, Use, Views, SLOTS, STORAGE, TEXTURE};
-use crate::inputs::{pre_exposure, room, Done, Inputs, Job, Motion, Reason, Steady, Targets};
+use crate::inputs::{jitter, pre_exposure, room, Done, Inputs, Job, Motion, Reason, Steady, Targets};
 use neuralscale_proto::flag;
 use crate::upscaler::Engine;
 use ash::vk;
@@ -342,7 +342,7 @@ impl<N: Network> Fsr4<N> {
                 inv_size: [1.0 / w, 1.0 / h],
                 scale,
                 inv_scale: scale.map(|s| 1.0 / s),
-                jitter: [job.frame.jitter_x, job.frame.jitter_y],
+                jitter: jitter(job.frame),
                 mv_scale: read.scale,
                 size: [w, h],
                 render: [rw, rh],

@@ -13,8 +13,9 @@
 //! `REPLAY_DRAWABLE=1` or `0` says whether the game's output can be drawn into, and `REPLAY_MAP2=1`
 //! has memory mapped with `vkMapMemory2KHR`, as Wine does for a game that turned that on. With
 //! `REPLAY_HURT=NUMBER` the first half of the frames say things about themselves that can't be true,
-//! differently for each number, and the rest show how well it got over that. `REPLAY_OFF=FROM-TO`
-//! switches the upscaler off for those frames, through the file in `NEURALSCALE_CTRL_FILE`.
+//! and have pixels that aren't even numbers, differently for each `NUMBER`. The rest show how well it
+//! got over that. `REPLAY_OFF=FROM-TO` switches the upscaler off for those frames, through the file in
+//! `NEURALSCALE_CTRL_FILE`.
 
 mod hurt;
 mod scene;
@@ -321,6 +322,11 @@ fn play(s: &Scenario, frames: u32, dump: Option<&str>) -> Result<()> {
                 }
             }
             exposure.put(0, 0, [s.exposure_at(t); 4]);
+            if let Some(hurt) = hurt.as_mut().filter(|_| t < frames / 2) {
+                hurt.pixels(render).into_iter().for_each(|(x, y, bad)| color.put(x, y, bad));
+                hurt.pixels(motion_size).into_iter().for_each(|(x, y, bad)| motion.put(x, y, bad));
+                hurt.pixels(render).into_iter().for_each(|(x, y, bad)| depth.put(x, y, bad));
+            }
         }
 
         unsafe { d.begin_command_buffer(c, &once) }?;

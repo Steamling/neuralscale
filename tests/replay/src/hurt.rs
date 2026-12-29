@@ -20,6 +20,11 @@ impl Hurt {
 
     fn one_of<T: Copy>(&mut self, all: &[T]) -> T { all[self.below(all.len())] }
 
+    /// Some places in an image that's `size` big, and what's there instead of what should be.
+    pub fn pixels(&mut self, size: [u32; 2]) -> [(u32, u32, [f32; 4]); 5] {
+        std::array::from_fn(|_| (self.below(size[0] as usize) as u32, self.below(size[1] as usize) as u32, [self.one_of(&[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -5.0, 60000.0]); 4]))
+    }
+
     /// Changes one to four things about a frame.
     pub fn frame(&mut self, frame: &mut Frame) {
         for _ in 0..=self.below(4) {

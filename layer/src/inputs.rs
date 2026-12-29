@@ -180,6 +180,10 @@ fn exposure(frame: &Frame, image: bool) -> f32 {
     pre_exposure(frame).filter(|_| still_to_do).map_or(1.0, |e| 1.0 / e)
 }
 
+/// Where the camera was moved to, in pixels of the render. It's always within one, so anything a lot
+/// larger is a mistake.
+pub fn jitter(frame: &Frame) -> [f32; 2] { [frame.jitter_x, frame.jitter_y].map(|j| if j.abs() <= 16.0 { j } else { 0.0 }) }
+
 /// How to read the game's motion vectors.
 pub struct Motion {
     /// Turns them into a fraction of the picture.
@@ -201,8 +205,8 @@ impl Steady {
         let f = job.frame;
         let (rw, rh) = render;
         let (mv_w, mv_h) = if f.flags & flag::DISPLAY_RES_MV != 0 { (job.out_w, job.out_h) } else { render };
-        let scale = |s: f32, size: u32| (if s != 0.0 { s } else { 1.0 }) / size as f32;
-        let jitter = [f.jitter_x, f.jitter_y];
+        let scale = |s: f32, size: u32| (if s != 0.0 && s.is_finite() { s } else { 1.0 }) / size as f32;
+        let jitter = jitter(f);
         let jitter_cancel = match self.last_jitter.replace(jitter) {
             // The jitter moved everything by this much since the frame before, so it comes off.
             Some(last) if f.flags & flag::MV_JITTERED != 0 && !reset => [(jitter[0] - last[0]) / rw as f32, (jitter[1] - last[1]) / rh as f32],
@@ -218,7 +222,7 @@ impl Params {
         let motion = steady.motion(job, render, reset);
         let flag = |on: bool, bit: u32| u32::from(on) << bit;
         Self {
-            jitter: [f.jitter_x, f.jitter_y],
+            jitter: jitter(f),
             mv_scale: motion.scale,
             jitter_cancel: motion.jitter_cancel,
             exposure: exposure(f, inputs.exposure.is_some()),
@@ -347,6 +351,14 @@ fn layout(job: &Job) -> vk::ImageLayout { job.frame.output.layout_or(vk::ImageLa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_jitter_that_makes_no_sense_is_none() {
+        let of = |jitter_x, jitter_y| jitter(&Frame { jitter_x, jitter_y, ..Default::default() });
+        assert_eq!(of(0.5, -0.4), [0.5, -0.4]);
+        assert_eq!(of(f32::NAN, 0.25), [0.0, 0.25]);
+        assert_eq!(of(f32::NEG_INFINITY, 1e30), [0.0; 2]);
+    }
 
     #[test]
     fn exposures() {
