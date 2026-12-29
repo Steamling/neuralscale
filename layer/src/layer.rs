@@ -212,6 +212,10 @@ unsafe extern "system" fn enumerate_device_extensions(physical: vk::PhysicalDevi
         Ok(all) => all,
         Err(e) => return e,
     };
+    if settings::fixed().textures.is_some() {
+        // A sampler made in such a heap never goes through vkCreateSampler, where it gets coarser.
+        all.retain(|e| e.extension_name_as_c_str() != Ok(c"VK_EXT_descriptor_heap"));
+    }
     for name in spoof::EXTENSIONS {
         if !settings::fixed().own_card && !all.iter().any(|e| e.extension_name_as_c_str() == Ok(name)) {
             let mut e = vk::ExtensionProperties { spec_version: 2, ..Default::default() };
