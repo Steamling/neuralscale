@@ -1,10 +1,11 @@
 //! What a game hands over each frame, made ready for the shaders, and the numbers the upscalers
 //! work out from it.
 
-use crate::gpu::{self, Commands, Gpu, Image, Old, Rect, Sampler, Use, Views};
+use crate::gpu::{self, bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Old, Pass, Rect, Sampler, Use, Views, SLOTS, STORAGE, TEXTURE};
 use neuralscale_proto::{flag, Frame, ImageRef};
 use ash::vk;
 use std::borrow::Cow;
+use std::path::Path;
 use std::sync::Arc;
 
 /// An image of the game's, with its format already looked up.
@@ -85,6 +86,8 @@ pub struct Inputs {
     pub motion: Option<vk::ImageView>,
     pub reactive: Option<vk::ImageView>,
     pub exposure: Option<vk::ImageView>,
+    /// `exposure` is from our own `Meter`.
+    metered: bool,
     /// The images that have to change layout for us, and back again afterwards.
     borrowed: Vec<(vk::Image, vk::ImageAspectFlags, vk::ImageLayout)>,
     /// How we use them.
@@ -128,11 +131,20 @@ impl Inputs {
         borrow(depth.is_some(), job.depth.image, barrier_aspect(job.depth.format), frame.depth.layout_or(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL));
         borrow(reactive.is_some(), job.reactive.image, color_bit, frame.reactive.layout_or(readable));
         borrow(exposure.is_some(), job.exposure.image, color_bit, frame.exposure.layout_or(readable));
-        Some(Self { color, depth, motion, reactive, exposure, borrowed, used: Use::READ })
+        Some(Self { color, depth, motion, reactive, exposure, metered: false, borrowed, used: Use::READ })
     }
 
     /// The same, but read while drawing.
     pub fn for_drawing(self) -> Self { Self { used: Use::LOOK, ..self } }
+
+    /// The same, with an exposure of our own if the game leaves that to us.
+    pub fn metered(self, job: &Job, meter: &mut Meter) -> Self {
+        if !meter.has_to_look(job, self.exposure.is_some()) {
+            return self;
+        }
+        // the meter computes, whatever the upscaler does
+        Self { exposure: Some(meter.image.view()), metered: true, used: Use::LOOK_OR_READ, ..self }
+    }
 
     pub fn take(&self, cmd: &Commands) {
         for (image, aspect, layout) in &self.borrowed {
@@ -171,6 +183,9 @@ const _: () = assert!(size_of::<Params>() == 72);
 
 /// What the game has multiplied the colors by already, if it said and that makes sense.
 pub fn pre_exposure(frame: &Frame) -> Option<f32> { Some(frame.pre_exposure).filter(|e| e.is_finite() && *e > 1e-4) }
+
+/// Whether that says anything. Games that don't care leave it at 1.
+pub fn exposes(frame: &Frame) -> bool { pre_exposure(frame).is_some_and(|e| (e - 1.0).abs() > 1e-3) }
 
 /// What brings the colors to where the upscalers expect them: around 1 for what's neither bright nor
 /// dark. An exposure image says how far off the scene is, from before the game multiplied it by
@@ -234,13 +249,70 @@ impl Params {
                 | flag(f.flags & flag::DISPLAY_RES_MV != 0, 2)
                 | flag(reset, 3)
                 | flag(inputs.reactive.is_some(), 4)
-                | flag(inputs.exposure.is_some(), 5),
+                | flag(inputs.exposure.is_some(), 5)
+                | flag(inputs.metered, 7),
             color_origin: f.color.origin(),
             depth_origin: f.depth.origin(),
             motion_origin: f.motion.origin(),
             reactive_origin: f.reactive.origin(),
             output_origin: f.output.origin(),
         }
+    }
+}
+
+/// What the meter's shader needs to know.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Look {
+    render: [u32; 2],
+    at: u32,
+    start_over: u32,
+    undo: f32,
+}
+
+/// Measures how bright the picture is, for games that leave that to the upscaler. Its result takes the
+/// place of the game's own exposure image.
+pub struct Meter {
+    pass: Pass,
+    _pool: DescriptorPool,
+    sets: Vec<vk::DescriptorSet>,
+    exact: Sampler,
+    /// One pixel: what to multiply the colors by, now and a frame ago.
+    image: Image,
+    /// The game has said something about its exposure before.
+    game_knows: bool,
+}
+
+impl Meter {
+    pub fn new(gpu: &Arc<Gpu>, assets: &Path) -> Option<Self> {
+        let pass = Pass::new(gpu, &assets.join("measure.spv"), &[TEXTURE, STORAGE], size_of::<Look>())?;
+        let (pool, sets) = descriptor_sets(gpu, SLOTS as u32, &[(TEXTURE, SLOTS as u32), (STORAGE, SLOTS as u32)], &[pass.set(); SLOTS])?;
+        let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::STORAGE;
+        Some(Self { pass, _pool: pool, sets, exact: gpu::sampler(gpu, vk::Filter::NEAREST)?, image: Image::new(gpu, 1, 1, vk::Format::R16G16B16A16_SFLOAT, usage)?, game_knows: false })
+    }
+
+    /// Whether the exposure is for us to find out: if the game says so, or if it never says anything.
+    /// Without HDR, it's all where it should be already.
+    fn has_to_look(&mut self, job: &Job, given: bool) -> bool {
+        self.game_knows |= given || exposes(job.frame);
+        job.flag(flag::HDR) && (job.flag(flag::AUTO_EXPOSURE) || !self.game_knows)
+    }
+
+    /// Does its part for this frame, once the game's images are ready to be read. `then` is how the
+    /// upscaler reads the result, and `frame` counts up.
+    pub fn run(&mut self, cmd: &Commands, job: &Job, inputs: &Inputs, reset: bool, then: Use, frame: u64) {
+        if !inputs.metered {
+            // too long ago to go by the next time
+            self.image.ready = false;
+            return;
+        }
+        let set = self.sets[frame as usize % SLOTS];
+        bind(cmd.gpu, &[(set, 0, Bind::Texture(self.exact.raw, inputs.color)), (set, 1, Bind::Storage(self.image.view()))]);
+        let look = Look { render: job.render.into(), at: job.frame.color.origin(), start_over: (reset || !self.image.ready).into(), undo: exposure(job.frame, true) };
+        cmd.change(self.image.raw(), then.of(self.image.ready), Use::SHADER);
+        cmd.dispatch(&self.pass, set, bytes(&look), 1, 1);
+        cmd.change(self.image.raw(), Use::WRITE, then);
+        self.image.ready = true;
     }
 }
 

@@ -2,7 +2,7 @@
 //! accumulate (blend with the history at the output size) and RCAS (sharpen, into the game's image).
 
 use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Old, Pass, Timer, Use, Views, SLOTS, STORAGE, TEXTURE};
-use crate::inputs::{room, Done, Inputs, Job, Params, Reason, Samplers, Steady, Targets};
+use crate::inputs::{room, Done, Inputs, Job, Meter, Params, Reason, Samplers, Steady, Targets};
 use crate::upscaler::Engine;
 use crate::say;
 use neuralscale_proto::flag;
@@ -25,6 +25,7 @@ pub struct Fsr3 {
     accumulate: Pass,
     rcas: Pass,
     samplers: Samplers,
+    meter: Meter,
     steady: Steady,
     reset: bool,
     frames: u64,
@@ -58,6 +59,7 @@ impl Fsr3 {
             accumulate,
             rcas,
             samplers,
+            meter: Meter::new(gpu, assets)?,
             steady: Steady::default(),
             reset: true,
             frames: 0,
@@ -125,7 +127,7 @@ impl Engine for Fsr3 {
     fn upscale(&mut self, views: &mut Views, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
         let render = job.render;
         self.resize(render, (job.out_w, job.out_h)).ok_or("fsr3_alloc_failed")?;
-        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("fsr3_view_failed")?;
+        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("fsr3_view_failed")?.metered(job, &mut self.meter);
         let target = self.targets.pick(&self.gpu, views, job, true, (job.out_w, job.out_h), self.frames).ok_or("fsr3_alloc_failed")?;
         let slot = self.frames as usize % SLOTS;
         self.old.tidy(self.frames);
@@ -166,6 +168,7 @@ impl Engine for Fsr3 {
         let params = Params { output_origin: target.origin, ..Params::new(&mut self.steady, job, &inputs, render, reset, sharpness) };
         let push = bytes(&params);
         self.timer.begin(&cmd);
+        self.meter.run(&cmd, job, &inputs, reset, Use::READ, self.frames);
 
         cmd.write_next(prepared, Use::READ);
         prepared.ready = true;

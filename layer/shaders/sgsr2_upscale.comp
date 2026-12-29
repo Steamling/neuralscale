@@ -70,6 +70,13 @@ void main() {
 
     mediump vec4 History = textureLod(PrevHistoryOutput, PrevUV, 0.0);
     mediump vec3 HistoryColor = History.xyz;
+    // As bright as it would be now.
+    mediump float brighter = 1.0;
+    if ((params.flags & 128u) != 0u) {
+        vec2 expo = texelFetch(InputExposure, ivec2(0), 0).rg;
+        brighter = expo.r / expo.g;
+    }
+    HistoryColor *= brighter / (1.0 + (brighter - 1.0) * clamp(peak(HistoryColor), 0.0, 1.0));
     mediump float Wfactor = max(clamp(abs(History.w), 0.0, 1.0), alphamask);
 
     // Upsample and compute variance bounding box (Qualcomm SGSR 2 9-tap FastLanczos on R32UI YCoCg)

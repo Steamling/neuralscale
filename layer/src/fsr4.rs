@@ -6,7 +6,7 @@
 //! The network runs on the GPU in `fsr4_lite`, or on the NPU in `fsr4_npu`.
 
 use crate::gpu::{self, bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Gpu, Image, Old, Pass, Rect, Sampler, Timer, Use, Views, SLOTS, STORAGE, TEXTURE};
-use crate::inputs::{jitter, pre_exposure, room, Done, Inputs, Job, Motion, Reason, Steady, Targets};
+use crate::inputs::{exposes, jitter, pre_exposure, room, Done, Inputs, Job, Motion, Reason, Steady, Targets};
 use neuralscale_proto::flag;
 use crate::upscaler::Engine;
 use ash::vk;
@@ -314,8 +314,7 @@ impl<N: Network> Fsr4<N> {
             self.exposed = true;
             return false;
         }
-        let own_value = pre_exposure(job.frame).is_some_and(|e| (e - 1.0).abs() > 1e-3);
-        let measure = forced || (job.flag(flag::HDR) && !own_value);
+        let measure = forced || (job.flag(flag::HDR) && !exposes(job.frame));
         if !measure && self.exposed {
             cmd.change(ours.raw(), Use::SHADER_OR_CLEAR, Use::CLEAR);
             cmd.fill_image(ours, Use::CLEAR, 1.0);

@@ -28,7 +28,7 @@ layout(push_constant, std430) uniform Frame {
     uvec2 render_before;
 } f;
 
-const uint HAS_DEPTH = 1u, NEAR_IS_ONE = 2u, MOTION_IS_LARGE = 4u, START_OVER = 8u, HAS_MASK = 16u, HAS_EXPOSURE = 32u;
+const uint HAS_DEPTH = 1u, NEAR_IS_ONE = 2u, MOTION_IS_LARGE = 4u, START_OVER = 8u, HAS_MASK = 16u, HAS_EXPOSURE = 32u, HAS_PAST_EXPOSURE = 128u;
 
 bool has(uint flag) { return (f.flags & flag) != 0u; }
 ivec2 origin(uint at) { return ivec2(at & 0xffffu, at >> 16); }
@@ -40,4 +40,10 @@ mediump vec3 packed(mediump vec3 c) {
     c /= 1.0 + max(c.r, max(c.g, c.b));
     mediump float rb = 0.25 * (c.r + c.b), g = 0.5 * c.g;
     return vec3(g + rb, 0.5 * (c.r - c.b), g - rb);
+}
+
+// A color of the past, as bright as it would be now.
+mediump vec3 brought_up(mediump vec3 c, mediump float brighter) {
+    mediump float most = clamp(max(c.r - c.b + abs(c.g), c.r + c.b), 0.0, 1.0);
+    return c * (brighter / (1.0 + (brighter - 1.0) * most));
 }

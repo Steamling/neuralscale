@@ -8,6 +8,7 @@ layout(set = 0, binding = 1) uniform mediump sampler2D Color;
 layout(set = 0, binding = 2) uniform sampler2D Track;
 layout(set = 0, binding = 3) uniform mediump sampler2D Past;
 layout(location = 0) flat in mediump float exposure;
+layout(location = 1) flat in mediump float brighter;
 layout(location = 0) out mediump vec4 result;
 
 mediump vec3 seen(ivec2 p) { return packed(texelFetch(Color, p, 0).rgb * exposure); }
@@ -46,7 +47,7 @@ void main() {
     mediump float speed = length(track.xy * vec2(f.size));
     mediump vec4 past = speed > 0.05 ? past_at(before) : textureLod(Past, before, 0.0);
     // One pixel that isn't a number would spread over the whole picture, and never go away.
-    past = any(isnan(past)) || any(isinf(past)) ? vec4(0.0) : vec4(past.rgb, clamp(past.a, 0.0, 1.0));
+    past = any(isnan(past)) || any(isinf(past)) ? vec4(0.0) : vec4(brought_up(past.rgb, brighter), clamp(past.a, 0.0, 1.0));
     // From 1 down to a half, it looks less and less like it did. From there to 0, it wasn't there.
     mediump float same = track.a * 2.0;
     mediump float weight_past = past.a * MOST * min(same, 1.0);

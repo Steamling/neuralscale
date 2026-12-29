@@ -1,0 +1,45 @@
+#version 450
+// How bright a picture is, for games that leave that to the upscaler. The answer is what to multiply
+// the colors by, the way a game's own exposure image has it, and what that was a frame ago.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D Color;
+layout(set = 0, binding = 1, rgba16f) uniform image2D Exposure;
+
+layout(push_constant, std430) uniform Look {
+    uvec2 render;
+    // Where the render begins in the game's image.
+    uint at;
+    uint start_over;
+    // Undoes what the game has multiplied the colors by already.
+    float undo;
+} l;
+
+shared vec2 found[64];
+
+// What's neither bright nor dark comes out as this.
+const float MIDDLE = 0.5;
+
+void main() {
+    // 32 x 32 pixels, spread evenly over the picture, 16 for each of us
+    vec2 sum = vec2(0.0);
+    for (int i = 0; i < 16; i++) {
+        ivec2 cell = ivec2(gl_LocalInvocationID.xy) * 4 + ivec2(i & 3, i >> 2);
+        ivec2 p = ivec2(l.at & 0xffffu, l.at >> 16) + ivec2((vec2(cell) + 0.5) / 32.0 * vec2(l.render));
+        float bright = dot(texelFetch(Color, p, 0).rgb * l.undo, vec3(0.2126, 0.7152, 0.0722));
+        // black bars say nothing about the scene, and neither does what isn't a number
+        if (bright > 1e-6 && bright < 1e6) sum += vec2(log2(bright), 1.0);
+    }
+    found[gl_LocalInvocationIndex] = sum;
+    barrier();
+    if (gl_LocalInvocationIndex != 0u) return;
+    for (int i = 1; i < 64; i++) sum += found[i];
+
+    float before = l.start_over != 0u ? 0.0 : imageLoad(Exposure, ivec2(0)).r;
+    float now = sum.y > 0.0 ? clamp(MIDDLE * exp2(-sum.x / sum.y), 2e-4, 5e3) : before > 0.0 ? before : 1.0;
+    // It stays as it is until it's off by a lot. Each time it changes, the past has to change too.
+    if (before > 0.0 && max(now, before) < 2.0 * min(now, before)) now = before;
+    imageStore(Exposure, ivec2(0), vec4(now, before > 0.0 ? before : now, 0.0, 0.0));
+}

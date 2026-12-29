@@ -11,7 +11,7 @@ layout(std140, set = 0, binding = 0) uniform Params {
     vec2  jitterCancel;
     float preExposure;
     float cameraFovAngleHor;
-    uint  flags;      // bit0: has_depth, 1: depth_inv, 2: disp_res_mv, 3: reset, 4: has_reactive, 5: has_expo_tex, 6: last_pass
+    uint  flags;      // bit0: has_depth, 1: depth_inv, 2: disp_res_mv, 3: reset, 4: has_reactive, 5: has_expo_tex, 6: last_pass, 7: has_past_expo
     uint  col_base;   // subrect_x | (subrect_y << 16)
     uint  dep_base;
     uint  mv_base;

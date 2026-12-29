@@ -518,6 +518,12 @@ impl Use {
         vk::PipelineStageFlags::from_raw(vk::PipelineStageFlags::VERTEX_SHADER.as_raw() | vk::PipelineStageFlags::FRAGMENT_SHADER.as_raw()),
         vk::AccessFlags::SHADER_READ,
     );
+    /// Either of the two.
+    pub const LOOK_OR_READ: Self = Self::new(
+        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        vk::PipelineStageFlags::from_raw(Self::LOOK.stage.as_raw() | Self::READ.stage.as_raw()),
+        vk::AccessFlags::SHADER_READ,
+    );
     /// Drawn into.
     pub const DRAW: Self = Self::new(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags::COLOR_ATTACHMENT_WRITE);
     /// Written by a shader.

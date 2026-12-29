@@ -8,7 +8,7 @@
 //! back into the game's colors).
 
 use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Drawing, Gpu, Image, Old, Rect, Timer, Use, Views, SLOTS, TEXTURE};
-use crate::inputs::{room, Done, Inputs, Job, Params, Reason, Samplers, Steady, Targets};
+use crate::inputs::{room, Done, Inputs, Job, Meter, Params, Reason, Samplers, Steady, Targets};
 use crate::say;
 use crate::upscaler::Engine;
 use ash::vk;
@@ -56,6 +56,7 @@ pub struct Steamling {
     /// Games stay with one format, and seldom use a second.
     finish: Vec<Finish>,
     samplers: Samplers,
+    meter: Meter,
     steady: Steady,
     reset: bool,
     frames: u64,
@@ -88,6 +89,7 @@ impl Steamling {
             build,
             finish: vec![Finish { format: Targets::FORMAT, drawing: finish }],
             samplers: Samplers::new(gpu)?,
+            meter: Meter::new(gpu, assets)?,
             steady: Steady::default(),
             reset: true,
             frames: 0,
@@ -156,7 +158,7 @@ impl Engine for Steamling {
         let output = (job.out_w, job.out_h);
         self.old.tidy(self.frames);
         self.resize(render, output).ok_or("steamling_alloc_failed")?;
-        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("steamling_view_failed")?.for_drawing();
+        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("steamling_view_failed")?.for_drawing().metered(job, &mut self.meter);
         let theirs = job.output.known().filter(|_| job.output_drawable).and_then(|o| self.finish_for(o.format));
         let target = self.targets.pick(&self.gpu, views, job, theirs.is_some(), output, self.frames).ok_or("steamling_alloc_failed")?;
         let Some(kept) = &mut self.kept else { return Err("steamling_alloc_failed".into()) };
@@ -202,6 +204,7 @@ impl Engine for Steamling {
         let frame = Frame { params, last_render: self.last_render };
         self.last_render = [render.0, render.1];
         self.timer.begin(&cmd);
+        self.meter.run(&cmd, job, &inputs, reset, Use::LOOK, self.frames);
 
         for (drawing, set, images, (w, h)) in [(&self.track, track, &mut kept.track, render), (&self.build, build, &mut kept.picture, output)] {
             let image = &mut images[now];

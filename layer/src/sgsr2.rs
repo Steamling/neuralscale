@@ -4,7 +4,7 @@
 //! last writes the game's image.
 
 use crate::gpu::{bind, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Image, Old, Pass, Timer, Use, Views, SLOTS, STORAGE, TEXTURE, UNIFORM};
-use crate::inputs::{room, Done, Inputs, Job, Params, Reason, Samplers, Steady, Targets};
+use crate::inputs::{room, Done, Inputs, Job, Meter, Params, Reason, Samplers, Steady, Targets};
 use crate::upscaler::Engine;
 use crate::say;
 use neuralscale_proto::flag;
@@ -71,6 +71,7 @@ pub struct Sgsr2 {
     upscale: Pass,
     sharpen: Pass,
     samplers: Samplers,
+    meter: Meter,
     steady: Steady,
     reset: bool,
     last_render: (u32, u32),
@@ -111,6 +112,7 @@ impl Sgsr2 {
             upscale,
             sharpen,
             samplers,
+            meter: Meter::new(gpu, assets)?,
             steady: Steady::default(),
             reset: true,
             last_render: (1, 1),
@@ -194,7 +196,7 @@ impl Engine for Sgsr2 {
     fn upscale(&mut self, views: &mut Views, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
         let render = job.render;
         self.resize(render, (job.out_w, job.out_h)).ok_or("sgsr2_alloc_failed")?;
-        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("sgsr2_view_failed")?;
+        let inputs = Inputs::new(&self.gpu, views, job, true).ok_or("sgsr2_view_failed")?.metered(job, &mut self.meter);
         let target = self.targets.pick(&self.gpu, views, job, true, (job.out_w, job.out_h), self.frames).ok_or("sgsr2_alloc_failed")?;
         let slot = self.frames as usize % SLOTS;
         self.old.tidy(self.frames);
@@ -257,6 +259,7 @@ impl Engine for Sgsr2 {
         };
         self.settings[slot].write(0, bytes(&settings));
         self.timer.begin(&cmd);
+        self.meter.run(&cmd, job, &inputs, reset, Use::READ, self.frames);
 
         for image in [&mut small.packed, &mut small.motion] {
             cmd.write_next(image, Use::READ);

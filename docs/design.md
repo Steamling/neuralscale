@@ -66,7 +66,7 @@ frame before while it works.
 | The driver won't turn on what we ask for | The game gets its device without it. |
 | The NPU stops answering | The GPU takes over for the rest of the game. |
 | The layer isn't there | The DLL stretches the picture itself. |
-| A frame makes no sense | Every size is checked against the real images. |
+| A frame makes no sense | Every size is checked against the real images, and numbers that can't be true are left out. A pixel that isn't a number is gone again with the next frame. |
 | The game doesn't start with it | After two tries, Automatic leaves the game alone until something is updated. |
 
 ## Decisions
@@ -77,6 +77,7 @@ frame before while it works.
 | Do the work in a Vulkan layer | Doing it in the DLL | Native code, and one place for three APIs | A doorbell and a fixed layout between two kinds of processor |
 | Our own upscaler, which draws | Computing, like all others | Adreno keeps pictures it draws compressed, and it can finish in the game's own image | Needs dynamic rendering, and a queue that can draw |
 | The Steamling Upscaler for everyone | FSR 4 Lite, the best looking by a little | It takes 1.6 ms a frame instead of 7.6 | A bit less detail in slow games |
+| Measure how bright a frame is if the game doesn't say | Taking its colors as they are | Some games hand over light as it is outside, thousands of times brighter or darker than a screen. That cost up to 9 dB | A thousand looks at the picture a frame, all in one small shader |
 | Say it's an RTX 2060 | Saying what it is | Games only offer DLSS on an RTX card | Games may pick settings meant for one. DXVK and vkd3d still hear the truth |
 | Read the settings from files | A connection to Governor | Works in a container, and nothing can hang | Up to a tenth of a second late |
 

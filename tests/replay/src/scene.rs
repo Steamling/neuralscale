@@ -71,7 +71,7 @@ const STREET: Scenario = Scenario { render: [480, 270], output: [960, 540], flag
 
 const LARGE_MOTION: u32 = flag::HDR | flag::DISPLAY_RES_MV | flag::MV_JITTERED | flag::AUTO_EXPOSURE;
 
-pub const SCENARIOS: [Scenario; 26] = [
+pub const SCENARIOS: [Scenario; 28] = [
     Scenario { name: "perf", flags: flag::HDR | flag::DEPTH_INVERTED, quality: quality::PERFORMANCE, sharpness: 0.4, ..PLAIN },
     Scenario { name: "quality", render: [426, 240], color: SCREEN, flags: flag::SHARPEN, api: api::DLSS_DX12, quality: quality::QUALITY, sharpness: 0.8, mv_scale: [-1.0, 1.0], ..PLAIN },
     Scenario {
@@ -150,6 +150,9 @@ pub const SCENARIOS: [Scenario; 26] = [
     Scenario { name: "sunnyraw", place: Place::Street(1.37), light: Some([1.0, 0.05]), exposure: true, ..STREET },
     Scenario { name: "night", place: Place::Road(0.11), light: Some([8.0, 8.0]), exposure: true, ..STREET },
     Scenario { name: "nightauto", flags: flag::HDR | flag::DEPTH_INVERTED | flag::AUTO_EXPOSURE, place: Place::Road(0.11), light: Some([8.0, 8.0]), ..STREET },
+    // The same from games that neither do it themselves nor give an exposure: the upscaler has to look.
+    Scenario { name: "sunnyalone", flags: flag::HDR | flag::DEPTH_INVERTED | flag::AUTO_EXPOSURE, place: Place::Street(1.37), light: Some([1.0, 0.05]), ..STREET },
+    Scenario { name: "nightalone", flags: flag::HDR | flag::DEPTH_INVERTED | flag::AUTO_EXPOSURE, place: Place::Road(0.11), light: Some([1.0, 100.0]), ..STREET },
 ];
 
 impl Scenario {

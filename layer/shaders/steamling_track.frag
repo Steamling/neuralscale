@@ -11,6 +11,7 @@ layout(set = 0, binding = 4) uniform sampler2D Before;
 layout(set = 0, binding = 5) uniform mediump sampler2D Color;
 layout(set = 0, binding = 6) uniform mediump sampler2D Past;
 layout(location = 0) flat in mediump float exposure;
+layout(location = 1) flat in mediump float brighter;
 layout(location = 0) out vec4 track;
 
 vec4 nearness(vec4 depth) { return has(NEAR_IS_ONE) ? depth : 1.0 - depth; }
@@ -83,7 +84,7 @@ void main() {
     }
     now *= 0.2;
     mediump vec3 spread = sqrt(max(square * 0.2 - now * now, 0.0));
-    mediump vec3 change = abs(now - then * 0.2) - spread * 0.7;
-    trust *= 1.0 - 0.5 * clamp((max(change.r, max(change.g, change.b)) - 0.03) * 25.0, 0.0, 1.0);
+    mediump vec3 odd = abs(now - brought_up(then * 0.2, brighter)) - spread * 0.7;
+    trust *= 1.0 - 0.5 * clamp((max(odd.r, max(odd.g, odd.b)) - 0.03) * 25.0, 0.0, 1.0);
     track = vec4(motion, near, trust);
 }
