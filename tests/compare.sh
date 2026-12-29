@@ -4,6 +4,9 @@
 #
 #   compare.sh OLD.so NEW.so [BACKEND...]
 #
+# A build with an assets folder next to it uses the shaders in there, for changes to those. Without
+# one it uses the repository's.
+#
 # Needs cargo and a Vulkan driver. Mesa's lavapipe will do: VK_DRIVER_FILES=.../lvp_icd.json. With
 # KEEP=1 the pictures stay in the folder it prints.
 set -u
@@ -16,13 +19,15 @@ replay="$(cd "${here}/.." && cargo build -q --release -p neuralscale-replay --me
 [ -x "${replay}" ] || exit 1
 for b in old new; do
   mkdir "${w}/${b}"
+  assets="$(dirname "${!b}")/assets"
+  ln -s "$([ -d "${assets}" ] && echo "${assets}" || realpath "${here}/../assets")" "${w}/${b}/assets"
   sed "s|@LIBRARY@|${!b}|" "${here}/../layer/VkLayer_steamling_neuralscale.json.in" > "${w}/${b}/layer.json"
 done
 
 run() {  # $1 old|new, $2 backend, $3 scenario, $4 frames, rest: VAR=value
   local to="${w}/$1" b="$2" s="$3" n="$4"; shift 4
   rm -f "${to}"/{pictures,status,log}
-  env NEURALSCALE="${b}" NEURALSCALE_DIR="${here}/../assets" NEURALSCALE_STATUS_FILE="${to}/status" NEURALSCALE_LOG=3 "$@" \
+  env NEURALSCALE="${b}" NEURALSCALE_DIR="${to}/assets" NEURALSCALE_STATUS_FILE="${to}/status" NEURALSCALE_LOG=3 "$@" \
     VK_LAYER_PATH="${to}" VK_INSTANCE_LAYERS=VK_LAYER_STEAMLING_neuralscale \
     timeout 900 "${replay}" "${s}" "${n}" $([ "${KEEP:-0}" = 1 ] && echo "${to}/${b}-${s}") > "${to}/pictures" 2> "${to}/log" || echo "exit $?" >> "${to}/pictures"
   # not the clock and the measured times, nor how far the count was when it was last written
