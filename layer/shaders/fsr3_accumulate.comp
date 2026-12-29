@@ -7,11 +7,10 @@
 layout(local_size_x = 16, local_size_y = 8) in;
 
 layout(set = 0, binding = 0) uniform sampler2D u_color;      // native rw x rh game color
-layout(set = 0, binding = 1) uniform sampler2D u_dilated_mv; // rw x rh RG16F dilated UV velocity
-layout(set = 0, binding = 2) uniform mediump sampler2D u_lock_mask;  // rw x rh RGBA16F disocclusion/luma
-layout(set = 0, binding = 3) uniform sampler2D u_hist_prev;  // ow x oh RGBA16F previous frame (LINEAR)
-layout(set = 0, binding = 4, rgba16f) writeonly uniform image2D u_hist_cur;
-layout(set = 0, binding = 5) uniform sampler2D u_exposure;   // optional 1x1 ExposureTexture
+layout(set = 0, binding = 1) uniform sampler2D u_prepared;   // rw x rh RGBA16F dilated UV velocity, disocclusion, speed
+layout(set = 0, binding = 2) uniform sampler2D u_hist_prev;  // ow x oh RGBA16F previous frame (LINEAR)
+layout(set = 0, binding = 3, rgba16f) writeonly uniform image2D u_hist_cur;
+layout(set = 0, binding = 4) uniform sampler2D u_exposure;   // optional 1x1 ExposureTexture
 
 layout(push_constant) uniform PC {
     vec2  u_jitter;
@@ -146,10 +145,10 @@ void main() {
 
     // Fetch dilated MV and disocclusion mask at nearest native pixel
     ivec2 mv_p = clamp(lr_c, ivec2(0), r_lim);
-    vec2 vel = texelFetch(u_dilated_mv, mv_p, 0).xy;
-    mediump vec4 lock_info = texelFetch(u_lock_mask, mv_p, 0);
-    mediump float disocc = lock_info.g;
-    mediump float vel_norm = lock_info.a;
+    vec4 prepared = texelFetch(u_prepared, mv_p, 0);
+    vec2 vel = prepared.xy;
+    mediump float disocc = prepared.z;
+    mediump float vel_norm = prepared.w;
 
     // 3x3 Lanczos-2 upsampling + YCoCg statistical moments (m1, m2) + min/max. The sums are of how
     // much each pixel differs from the middle one, which keeps them exact in half precision.
