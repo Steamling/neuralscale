@@ -130,7 +130,10 @@ impl LiteNpu {
 
 impl Network for LiteNpu {
     const LEAST: (u32, u32) = Lite::LEAST;
-    const TAG: &'static str = "lite_npu";
+    const RES_UNSUPPORTED: &'static str = "lite_npu_res_unsupported";
+    const OFFSET_UNSUPPORTED: &'static str = "lite_npu_offset_unsupported";
+    const VIEW_FAIL: &'static str = "lite_npu_view_fail";
+    const IMG_ALLOC: &'static str = "lite_npu_img_alloc";
 
     fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason> {
         Ok(Self { lite: Lite::new(gpu, assets)?, npu: Npu::start(gpu, assets)?, link: None, active: false, gpu: gpu.clone() })

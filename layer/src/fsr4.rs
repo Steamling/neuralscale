@@ -180,8 +180,11 @@ impl Shot {
 pub trait Network: Sized + Send + 'static {
     /// The least the game may draw at.
     const LEAST: (u32, u32);
-    /// For the reasons in the status file.
-    const TAG: &'static str;
+    /// A fallback may last the whole game. Keep the status reasons static.
+    const RES_UNSUPPORTED: &'static str;
+    const OFFSET_UNSUPPORTED: &'static str;
+    const VIEW_FAIL: &'static str;
+    const IMG_ALLOC: &'static str;
 
     fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason>;
 
@@ -219,7 +222,7 @@ pub struct Fsr4<N> {
 impl<N: Network> Engine for Fsr4<N> {
     fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason> {
         let network = N::new(gpu, assets)?;
-        let images = Images::new(gpu).ok_or_else(|| format!("{}_img_alloc", N::TAG))?;
+        let images = Images::new(gpu).ok_or(N::IMG_ALLOC)?;
         let vectors = Vectors::new(gpu, assets).ok_or("missing_fsr4_motion_shader")?;
         Ok(Self {
             timer: Timer::new(gpu),
@@ -246,19 +249,19 @@ impl<N: Network> Engine for Fsr4<N> {
     fn upscale(&mut self, views: &mut Views, raw: vk::CommandBuffer, job: &Job) -> Result<Done, Reason> {
         let render = job.render;
         if render.0 < N::LEAST.0 || render.1 < N::LEAST.1 || render.0 > OUT_W || render.1 > OUT_H {
-            return Err(format!("{}_res_unsupported", N::TAG).into());
+            return Err(N::RES_UNSUPPORTED.into());
         }
         // these shaders always start at a corner
         if [&job.frame.color, &job.frame.depth].iter().any(|i| i.origin() != 0) {
-            return Err(format!("{}_offset_unsupported", N::TAG).into());
+            return Err(N::OFFSET_UNSUPPORTED.into());
         }
         let inputs = Inputs::new(&self.gpu, views, job, false);
         let Some((Inputs { color, depth: Some(depth), motion: Some(motion), .. }, inputs)) = inputs.as_ref().map(|i| (i, i)) else {
-            return Err(format!("{}_view_fail", N::TAG).into());
+            return Err(N::VIEW_FAIL.into());
         };
         // they always make a picture of one size, too
         let direct = (job.out_w, job.out_h) == (OUT_W, OUT_H) && job.frame.output.origin() == 0;
-        let target = self.targets.pick(&self.gpu, views, job, direct, (OUT_W, OUT_H), self.frames).ok_or_else(|| format!("{}_img_alloc", N::TAG))?;
+        let target = self.targets.pick(&self.gpu, views, job, direct, (OUT_W, OUT_H), self.frames).ok_or(N::IMG_ALLOC)?;
 
         let gpu = self.gpu.clone();
         let cmd = Commands { gpu: &gpu, raw };

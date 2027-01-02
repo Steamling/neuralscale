@@ -88,21 +88,19 @@ impl<E: Engine> AnySlot for Slot<E> {
     }
 
     fn settled(&mut self, patience: Duration) -> bool {
-        self.state = match std::mem::take(&mut self.state) {
-            State::Starting(thread) => {
-                let since = Instant::now();
-                while !thread.is_finished() && since.elapsed() < patience {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                if !thread.is_finished() {
-                    self.state = State::Starting(thread);
-                    return false;
-                }
-                State::Settled(thread.join().unwrap_or(Err("setup_crashed".into())))
+        // Once ready, leave the engine and its frame resources in place.
+        let State::Starting(thread) = &self.state else { return matches!(self.state, State::Settled(_)) };
+        if !thread.is_finished() {
+            if patience.is_zero() { return false }
+            let since = Instant::now();
+            while !thread.is_finished() {
+                if since.elapsed() >= patience { return false }
+                std::thread::sleep(Duration::from_millis(1));
             }
-            other => other,
-        };
-        matches!(self.state, State::Settled(_))
+        }
+        let State::Starting(thread) = std::mem::take(&mut self.state) else { unreachable!() };
+        self.state = State::Settled(thread.join().unwrap_or_else(|_| Err("setup_crashed".into())));
+        true
     }
 
     fn reset(&mut self) {
@@ -130,7 +128,10 @@ impl<E: Engine> Slot<E> {
             return None;
         }
         match std::mem::take(&mut self.state) {
-            State::Settled(engine) => engine.ok(),
+            State::Settled(engine) => {
+                self.last = None;
+                engine.ok()
+            }
             _ => None,
         }
     }

@@ -1,7 +1,7 @@
 //! FSR 4.1.2 Lite: AMD's 1080p network cut down to three blocks, in 8-bit integers.
 
 use crate::fsr4::{Images, Network, Shot};
-use crate::gpu::{self, bind, binding, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Has, Layout, Old, Pass, Sampler, Timer, Use, SAMPLED, SAMPLER, SLOTS, STORAGE, STORAGE_BUFFER, UNIFORM};
+use crate::gpu::{self, bind_iter, binding, bytes, descriptor_sets, Bind, Buffer, Commands, DescriptorPool, Gpu, Has, Layout, Old, Pass, Sampler, Timer, Use, SAMPLED, SAMPLER, SLOTS, STORAGE, STORAGE_BUFFER, UNIFORM};
 use crate::inputs::Reason;
 use crate::say;
 use ash::vk;
@@ -121,7 +121,10 @@ fn part(slot: usize, step: usize) -> usize { (slot * STEPS.len() + step) * STRID
 
 impl Network for Lite {
     const LEAST: (u32, u32) = (426, 240);
-    const TAG: &'static str = "lite";
+    const RES_UNSUPPORTED: &'static str = "lite_res_unsupported";
+    const OFFSET_UNSUPPORTED: &'static str = "lite_offset_unsupported";
+    const VIEW_FAIL: &'static str = "lite_view_fail";
+    const IMG_ALLOC: &'static str = "lite_img_alloc";
 
     fn new(gpu: &Arc<Gpu>, assets: &Path) -> Result<Self, Reason> {
         let Has { f16, dot, quads, .. } = gpu.has;
@@ -269,6 +272,6 @@ impl Lite {
             };
             Some((self.set(slot, step), *number, what))
         });
-        bind(&self.gpu, &writes.collect::<Vec<_>>());
+        bind_iter::<32>(&self.gpu, writes);
     }
 }

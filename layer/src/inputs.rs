@@ -86,6 +86,34 @@ enum Exposure {
     Measured,
 }
 
+/// Color, motion, depth, reactive mask and exposure can all need a layout change.
+/// Each has its own layout but the same pipeline stages, so they can travel together.
+#[derive(Default)]
+struct Borrowed {
+    images: [(vk::Image, vk::ImageAspectFlags, vk::ImageLayout); 5],
+    len: usize,
+}
+
+impl Borrowed {
+    fn add(&mut self, image: vk::Image, aspect: vk::ImageAspectFlags, layout: vk::ImageLayout) {
+        if layout == vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL || self.images[..self.len].iter().any(|b| b.0 == image && b.1 == aspect) {
+            return;
+        }
+        self.images[self.len] = (image, aspect, layout);
+        self.len += 1;
+    }
+
+    fn change(&self, cmd: &Commands, from: Use, to: Use, take: bool) {
+        if self.len == 0 { return }
+        let mut barriers = [vk::ImageMemoryBarrier::default(); 5];
+        for (dst, &(image, aspect, layout)) in barriers.iter_mut().zip(&self.images[..self.len]) {
+            let (before, after) = if take { (from.in_layout(layout), to) } else { (from, to.in_layout(layout)) };
+            *dst = Commands::barrier(image, aspect, before, after);
+        }
+        cmd.transitions(from, to, &barriers[..self.len]);
+    }
+}
+
 /// The game's images as the shaders see them, apart from the ones it didn't give.
 pub struct Inputs {
     pub color: vk::ImageView,
@@ -96,7 +124,7 @@ pub struct Inputs {
     /// What the game gave, if `exposure` is from our own `Meter`.
     metered: Option<Exposure>,
     /// The images that have to change layout for us, and back again afterwards.
-    borrowed: Vec<(vk::Image, vk::ImageAspectFlags, vk::ImageLayout)>,
+    borrowed: Borrowed,
     /// How we use them.
     used: Use,
 }
@@ -127,14 +155,12 @@ impl Inputs {
         let exposure = extra(&frame.exposure, job.exposure);
 
         let readable = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
-        let mut borrowed = Vec::with_capacity(5);
-        let mut borrow = |yes: bool, image: vk::Image, aspect, layout| {
-            if yes && layout != readable {
-                borrowed.push((image, aspect, layout));
-            }
+        let mut borrowed = Borrowed::default();
+        let mut borrow = |yes: bool, image, aspect, layout| {
+            if yes { borrowed.add(image, aspect, layout); }
         };
         borrow(true, job.color.image, color_bit, frame.color.layout_or(vk::ImageLayout::GENERAL));
-        borrow(job.motion.image != vk::Image::null(), job.motion.image, color_bit, frame.motion.layout_or(vk::ImageLayout::GENERAL));
+        borrow(motion.is_some(), job.motion.image, color_bit, frame.motion.layout_or(vk::ImageLayout::GENERAL));
         borrow(depth.is_some(), job.depth.image, barrier_aspect(job.depth.format), frame.depth.layout_or(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL));
         borrow(reactive.is_some(), job.reactive.image, color_bit, frame.reactive.layout_or(readable));
         borrow(exposure.is_some(), job.exposure.image, color_bit, frame.exposure.layout_or(readable));
@@ -157,15 +183,11 @@ impl Inputs {
     }
 
     pub fn take(&self, cmd: &Commands) {
-        for (image, aspect, layout) in &self.borrowed {
-            cmd.change_aspect(*image, *aspect, Use::game_wrote(*layout), self.used);
-        }
+        self.borrowed.change(cmd, Use::game_wrote(self.used.layout), self.used, true);
     }
 
     pub fn give_back(&self, cmd: &Commands) {
-        for (image, aspect, layout) in &self.borrowed {
-            cmd.change_aspect(*image, *aspect, self.used, Use::game(*layout));
-        }
+        self.borrowed.change(cmd, self.used, Use::game(self.used.layout), false);
     }
 }
 
@@ -476,6 +498,20 @@ fn layout(job: &Job) -> vk::ImageLayout { job.frame.output.layout_or(vk::ImageLa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_inputs_change_layout_once() {
+        use vk::Handle;
+        let mut borrowed = Borrowed::default();
+        let color = vk::ImageAspectFlags::COLOR;
+        borrowed.add(vk::Image::from_raw(1), color, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        assert_eq!(borrowed.len, 0);
+        for id in [1, 1, 2, 3, 4, 5] {
+            borrowed.add(vk::Image::from_raw(id), color, vk::ImageLayout::GENERAL);
+        }
+        assert_eq!(borrowed.len, 5);
+        assert_eq!(borrowed.images.map(|b| b.0.as_raw()), [1, 2, 3, 4, 5]);
+    }
 
     #[test]
     fn the_past_follows_the_light() {

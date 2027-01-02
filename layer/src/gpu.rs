@@ -434,30 +434,46 @@ pub enum Bind {
 }
 
 /// Fills in descriptors: a set, a binding, and what goes there.
-pub fn bind(gpu: &Gpu, writes: &[(vk::DescriptorSet, u32, Bind)]) {
+pub fn bind<const N: usize>(gpu: &Gpu, writes: &[(vk::DescriptorSet, u32, Bind); N]) {
+    bind_iter::<N>(gpu, writes.iter().copied());
+}
+
+/// Keep the backing storage still until Vulkan has consumed every pointer. Fixed passes
+/// need exactly N slots. Variable passes can spill into another update without allocating.
+pub fn bind_iter<const N: usize>(gpu: &Gpu, writes: impl Iterator<Item = (vk::DescriptorSet, u32, Bind)>) {
+    const { assert!(N > 0) };
     let (readable, general) = (vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::ImageLayout::GENERAL);
     let image = |sampler, image_view, image_layout| vk::DescriptorImageInfo { sampler, image_view, image_layout };
     let none = vk::Sampler::null();
-    let what: Vec<_> = writes
-        .iter()
-        .map(|(.., b)| match *b {
-            Bind::Uniform(part) => (UNIFORM, [part], [Default::default()]),
-            Bind::Buffer(part) => (STORAGE_BUFFER, [part], [Default::default()]),
-            Bind::Texture(sampler, view) => (TEXTURE, [Default::default()], [image(sampler, view, readable)]),
-            Bind::Sampled(view) => (SAMPLED, [Default::default()], [image(none, view, readable)]),
-            Bind::SampledGeneral(view) => (SAMPLED, [Default::default()], [image(none, view, general)]),
-            Bind::Storage(view) => (STORAGE, [Default::default()], [image(none, view, general)]),
-        })
-        .collect();
-    let writes: Vec<_> = writes
-        .iter()
-        .zip(&what)
-        .map(|((set, binding, _), (kind, buffer, image))| {
-            let w = vk::WriteDescriptorSet::default().dst_set(*set).dst_binding(*binding).descriptor_type(*kind);
-            if matches!(*kind, UNIFORM | STORAGE_BUFFER) { w.buffer_info(buffer) } else { w.image_info(image) }
-        })
-        .collect();
-    unsafe { gpu.dev.update_descriptor_sets(&writes, &[]) }
+    let mut writes = writes.peekable();
+    while writes.peek().is_some() {
+        let mut buffers = [vk::DescriptorBufferInfo::default(); N];
+        let mut images = [vk::DescriptorImageInfo::default(); N];
+        let mut batch = [vk::WriteDescriptorSet::default(); N];
+        let mut count = 0;
+        for ((buffer, image_info), dst) in buffers.iter_mut().zip(&mut images).zip(&mut batch) {
+            let Some((set, binding, b)) = writes.next() else { break };
+            let (kind, buf, img) = match b {
+                Bind::Uniform(part) => (UNIFORM, part, Default::default()),
+                Bind::Buffer(part) => (STORAGE_BUFFER, part, Default::default()),
+                Bind::Texture(sampler, view) => (TEXTURE, Default::default(), image(sampler, view, readable)),
+                Bind::Sampled(view) => (SAMPLED, Default::default(), image(none, view, readable)),
+                Bind::SampledGeneral(view) => (SAMPLED, Default::default(), image(none, view, general)),
+                Bind::Storage(view) => (STORAGE, Default::default(), image(none, view, general)),
+            };
+            let w = vk::WriteDescriptorSet::default().dst_set(set).dst_binding(binding).descriptor_type(kind);
+            *dst = if matches!(kind, UNIFORM | STORAGE_BUFFER) {
+                *buffer = buf;
+                w.buffer_info(std::slice::from_ref(buffer))
+            } else {
+                *image_info = img;
+                w.image_info(std::slice::from_ref(image_info))
+            };
+            count += 1;
+        }
+        unsafe { gpu.dev.update_descriptor_sets(&batch[..count], &[]) }
+        if count < N { break }
+    }
 }
 
 /// Views of the game's images, made once and kept.
@@ -570,10 +586,12 @@ pub struct Commands<'a> {
 }
 
 impl Commands<'_> {
-    pub fn change(&self, image: vk::Image, from: Use, to: Use) { self.change_aspect(image, vk::ImageAspectFlags::COLOR, from, to) }
+    pub fn change(&self, image: vk::Image, from: Use, to: Use) {
+        self.transitions(from, to, &[Self::barrier(image, vk::ImageAspectFlags::COLOR, from, to)]);
+    }
 
-    pub fn change_aspect(&self, image: vk::Image, aspect: vk::ImageAspectFlags, from: Use, to: Use) {
-        let barrier = vk::ImageMemoryBarrier::default()
+    pub fn barrier(image: vk::Image, aspect: vk::ImageAspectFlags, from: Use, to: Use) -> vk::ImageMemoryBarrier<'static> {
+        vk::ImageMemoryBarrier::default()
             .src_access_mask(from.access)
             .dst_access_mask(to.access)
             .old_layout(from.layout)
@@ -581,8 +599,13 @@ impl Commands<'_> {
             .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
             .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
             .image(image)
-            .subresource_range(range(aspect));
-        unsafe { self.gpu.dev.cmd_pipeline_barrier(self.raw, from.stage, to.stage, vk::DependencyFlags::empty(), &[], &[], &[barrier]) }
+            .subresource_range(range(aspect))
+    }
+
+    /// Independent layout transitions between the same two pipeline stages.
+    pub fn transitions(&self, from: Use, to: Use, barriers: &[vk::ImageMemoryBarrier]) {
+        if barriers.is_empty() { return }
+        unsafe { self.gpu.dev.cmd_pipeline_barrier(self.raw, from.stage, to.stage, vk::DependencyFlags::empty(), &[], &[], barriers) }
     }
 
     /// Makes everything done so far as `from` finish, and show up, before anything done as `to`.

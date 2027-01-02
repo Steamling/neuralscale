@@ -442,7 +442,8 @@ impl Device {
             }
         }
         // Nearly always a bridge DLL's, which a game loads some time before the first frame.
-        if let Some(work) = lock(&self.work).as_mut().filter(|_| found) {
+        if !found { return }
+        if let Some(work) = lock(&self.work).as_mut() {
             let live = work.governor.settings();
             work.upscaler.prepare(&live);
         }
@@ -497,16 +498,22 @@ impl Device {
         }
 
         let mut images = lock(&self.images);
-        work.upscaler.views.forget(&std::mem::take(&mut images.gone));
+        let gone = std::mem::take(&mut images.gone);
         let mut picture = |r: &ImageRef| {
-            let format = vk::Format::from_raw(r.format);
-            let known = images.use_one(r).map_or(format, |m| m.format);
-            Picture { image: vk::Image::from_raw(r.image), format: if format == vk::Format::UNDEFINED { known } else { format } }
+            let made = if r.image == 0 { None } else { images.use_one(r) };
+            let format = match vk::Format::from_raw(r.format) {
+                vk::Format::UNDEFINED => made.map_or(vk::Format::UNDEFINED, |m| m.format),
+                given => given,
+            };
+            (Picture { image: vk::Image::from_raw(r.image), format }, made)
         };
-        let [color, depth, motion] = [&frame.color, &frame.depth, &frame.motion].map(&mut picture);
-        let [reactive, exposure, finished] = [&frame.reactive, &frame.exposure, &frame.output].map(&mut picture);
-        let [input, output] = [&frame.color, &frame.output].map(|r| images.use_one(r));
+        let (color, input) = picture(&frame.color);
+        let (finished, output) = picture(&frame.output);
+        let [depth, motion, reactive, exposure] = [&frame.depth, &frame.motion, &frame.reactive, &frame.exposure].map(|r| picture(r).0);
         drop(images);
+        // A view can call back into the driver when dropped. Let the game register
+        // and destroy other images in the meantime. Most frames have none to retire.
+        if !gone.is_empty() { work.upscaler.views.forget(&gone); }
         (frame.render_w, frame.render_h) = size([frame.render_w, frame.render_h], &frame.color, input);
         (frame.output_w, frame.output_h) = size([frame.output_w, frame.output_h], &frame.output, output);
         let job = Job {

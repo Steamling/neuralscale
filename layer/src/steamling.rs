@@ -7,7 +7,7 @@
 //! (the past and this frame's pixels become the new picture) and `finish` (sharpen, and turn it
 //! back into the game's colors).
 
-use crate::gpu::{bind, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Drawing, Gpu, Image, Old, Rect, Timer, Use, Views, SLOTS, TEXTURE};
+use crate::gpu::{bind_iter, bytes, descriptor_sets, Bind, Commands, DescriptorPool, Drawing, Gpu, Image, Old, Rect, Timer, Use, Views, SLOTS, TEXTURE};
 use crate::inputs::{room, Done, Inputs, Job, Meter, Params, Reason, Samplers, Steady, Targets};
 use crate::say;
 use crate::upscaler::Engine;
@@ -75,9 +75,10 @@ fn drawing(gpu: &Arc<Gpu>, assets: &Path, name: &str, format: vk::Format) -> Opt
 impl Steamling {
     fn set_up(gpu: &Arc<Gpu>, assets: &Path) -> Option<Self> {
         let (track, build, finish) = (drawing(gpu, assets, "track", HDR)?, drawing(gpu, assets, "build", HDR)?, drawing(gpu, assets, "finish", Targets::FORMAT)?);
-        let layouts = [[track.set(), build.set(), finish.set()]; SLOTS].as_flattened().to_vec();
+        let layouts = [[track.set(), build.set(), finish.set()]; SLOTS];
+        let layouts = layouts.as_flattened();
         let sets = layouts.len() as u32;
-        let (pool, sets) = descriptor_sets(gpu, sets, &[(TEXTURE, sets * TEXTURES as u32)], &layouts)?;
+        let (pool, sets) = descriptor_sets(gpu, sets, &[(TEXTURE, sets * TEXTURES as u32)], layouts)?;
         Some(Self {
             timer: Timer::new(gpu),
             kept: None,
@@ -196,7 +197,7 @@ impl Engine for Steamling {
         ];
         // the bindings a shader doesn't have need something too
         let all = |(set, given): &(vk::DescriptorSet, &[Bind])| std::array::from_fn::<_, TEXTURES, _>(|i| (*set, i as u32, given.get(i).copied().unwrap_or(exact(empty))));
-        bind(&self.gpu, &textures.iter().flat_map(all).collect::<Vec<_>>());
+        bind_iter::<{ 3 * TEXTURES }>(&self.gpu, textures.iter().flat_map(all));
         inputs.take(&cmd);
 
         let sharpness = if job.sharpness.is_finite() { job.sharpness.clamp(0.0, 1.0) } else { 0.0 };
